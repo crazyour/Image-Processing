@@ -456,7 +456,7 @@ def generate_image(prompt: str, model: str, quality: str,
         "size": size,
         "background": "opaque",
         "output_format": "png",
-        "moderation": "auto",
+        "moderation": "low",
         "n": 1,
     }
     try:
@@ -496,7 +496,7 @@ def generate_view(reference_images: list[bytes], prompt: str, model: str, qualit
         "size": size,
         "background": "opaque",
         "output_format": "png",
-        "moderation": "auto",
+        "moderation": "low",
         "n": 1,
     }
     if mask is not None:

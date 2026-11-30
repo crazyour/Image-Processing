@@ -230,7 +230,7 @@ def _openai_generate_view(reference_images: list[bytes], prompt: str) -> tuple[b
         "size": "1024x1024",
         "background": "opaque",
         "output_format": "png",
-        "moderation": "auto",
+        "moderation": "low",
         "n": 1,
     }
     with httpx.Client(base_url=config.openai_base_url, timeout=300) as client:
