@@ -298,10 +298,12 @@ function selectedViewMode() {
 }
 
 function currentViewTypes() {
-  if (Array.isArray(state?.view_types) && state.view_types.length) return state.view_types;
-  return selectedModelProvider() === "hunyuan"
+  const provider = state?.model_provider
+    || (state?.model_task || state?.hunyuan_task)?.provider
+    || selectedModelProvider();
+  return provider === "hunyuan"
     ? [...allViews, "top", "bottom", "left_front", "right_front"]
-    : allViews;
+    : [...allViews];
 }
 
 function viewModeChanged() {

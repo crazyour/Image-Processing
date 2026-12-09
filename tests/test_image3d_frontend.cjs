@@ -37,7 +37,10 @@ function harness(state = completedState()) {
     return elements.get(selector);
   }
   const context = {
-    state, allViews, labels: { front: "正视图", left: "左视图", right: "右视图", back: "背视图" },
+    state, allViews, labels: {
+      front: "正视图", left: "左视图", right: "右视图", back: "背视图",
+      top: "顶视图", bottom: "底视图", left_front: "左前 45°", right_front: "右前 45°",
+    },
     session: { id: "test-session" }, pendingReferenceFiles: [], actionInFlight: false, $, document: { querySelectorAll: () => [] },
     setStepState(selector, text) { $(selector).textContent = text; }, clearError() {}, notify() {},
     selectedModelProvider: () => "meshy",
@@ -89,6 +92,25 @@ function harness(state = completedState()) {
   $("#view-mode").value = state?.view_mode || "faithful";
   return { context, $, calls, errors };
 }
+
+test("腾讯混元始终渲染八个视图卡片，不受旧四视图字段影响", () => {
+  const state = completedState();
+  state.model_provider = "hunyuan";
+  state.view_types = [...allViews];
+  const { context, $ } = harness(state);
+
+  context.renderViews(state.views);
+
+  const html = $("#views-grid").innerHTML;
+  assert.equal((html.match(/data-toggle-model-view=/g) || []).length, 8);
+  for (const view of ["front", "left", "right", "back", "top", "bottom", "left_front", "right_front"]) {
+    assert.match(html, new RegExp(`data-toggle-model-view="${view}"`));
+  }
+  assert.match(html, /顶视图/);
+  assert.match(html, /底视图/);
+  assert.match(html, /左前 45°/);
+  assert.match(html, /右前 45°/);
+});
 
 test("excluding and restoring a view preserves its image and requires a fresh confirmation", async () => {
   const state = completedState();
