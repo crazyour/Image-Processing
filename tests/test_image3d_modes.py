@@ -35,6 +35,13 @@ class Image3DModeTests(unittest.TestCase):
             self.assertIn(f'id="hunyuan-{view}-input"', html)
         self.assertIn('form.set("model_provider", selectedModelProvider())', javascript)
         self.assertIn('group.dataset.providerUpload !== provider', javascript)
+        self.assertIn(
+            'function modelProviderChanged() {\n'
+            '  updateModelProvider();\n'
+            '  renderViews(state?.views || {});\n'
+            '  syncControls();',
+            javascript,
+        )
 
     def test_backend_defaults_to_fixed_detailed_geometry(self):
         self.assertEqual(QUALITY_LEVELS, {"good"})

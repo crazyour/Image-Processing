@@ -14,6 +14,7 @@ function section(start, end) {
 const workflow = [
   section("function escapeHtml(", "function selectedViewMode()"),
   section("function selectedViewMode()", "function setStepState("),
+  section("function modelProviderChanged()", "async function uploadSelectedReferences("),
   section("async function uploadSelectedReferences(", '$("#upload-form").addEventListener'),
   section("async function reviewCurrentViews(", '$("#confirm-description").addEventListener'),
   section("async function refine(", "async function replaceUploadedView("),
@@ -43,6 +44,7 @@ function harness(state = completedState()) {
     },
     session: { id: "test-session" }, pendingReferenceFiles: [], actionInFlight: false, $, document: { querySelectorAll: () => [] },
     setStepState(selector, text) { $(selector).textContent = text; }, clearError() {}, notify() {},
+    updateModelProvider() {},
     selectedModelProvider: () => "meshy",
     setActionInFlight(value) { context.actionInFlight = value; context.syncControls(); },
     setBusy(button, busy) { button.disabled = busy; },
@@ -110,6 +112,21 @@ test("腾讯混元始终渲染八个视图卡片，不受旧四视图字段影�
   assert.match(html, /底视图/);
   assert.match(html, /左前 45°/);
   assert.match(html, /右前 45°/);
+});
+
+test("旧会话从 Meshy 切换到腾讯时立即把四张卡片重绘为八张", () => {
+  const state = completedState();
+  let provider = "meshy";
+  const { context, $ } = harness(state);
+  context.selectedModelProvider = () => provider;
+  context.renderViews(state.views);
+  assert.equal(($("#views-grid").innerHTML.match(/data-toggle-model-view=/g) || []).length, 4);
+
+  provider = "hunyuan";
+  context.modelProviderChanged();
+
+  assert.equal(($("#views-grid").innerHTML.match(/data-toggle-model-view=/g) || []).length, 8);
+  assert.match($("#views-grid").innerHTML, /data-toggle-model-view="right_front"/);
 });
 
 test("excluding and restoring a view preserves its image and requires a fresh confirmation", async () => {

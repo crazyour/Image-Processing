@@ -1036,10 +1036,13 @@ function updateModelProvider() {
   updateViewSource();
 }
 
-document.querySelectorAll('input[name="model-provider"]').forEach((input) => input.addEventListener("change", () => {
+function modelProviderChanged() {
   updateModelProvider();
+  renderViews(state?.views || {});
   syncControls();
-}));
+}
+
+document.querySelectorAll('input[name="model-provider"]').forEach((input) => input.addEventListener("change", modelProviderChanged));
 
 async function uploadSelectedReferences(button) {
   const continuing = session && state?.status === "REFERENCES_READY";
