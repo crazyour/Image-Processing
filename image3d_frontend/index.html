@@ -21,10 +21,10 @@
       </div>
       <p id="workspace-eyebrow" class="eyebrow">灵界 · GPT MULTIVIEW · IMAGE TO 3D</p>
       <h1 id="workspace-title">图生 3D</h1>
-      <p id="workspace-copy" class="hero-copy">上传多张同一个对象的参考图，先确认 AI 对主体的理解，再确认四视图并生成 STL 模型。</p>
-      <div id="view-source-intro" class="view-source-intro" aria-label="四视图来源说明">
-        <p><strong>站内 AI 自动生成</strong><span>约 ¥1/张，四视图约 ¥4/次</span></p>
-        <p><strong>自行上传四视图</strong><span>可先用豆包等网页 AI 生成；本站不收图片生成费</span></p>
+      <p id="workspace-copy" class="hero-copy">先选择 3D 模型，再上传或生成对应的多视图，确认后生成 STL 模型。</p>
+      <div id="view-source-intro" class="view-source-intro" aria-label="多视图来源说明">
+        <p><strong>腾讯混元</strong><span>使用独立的 8 视图组，包含顶、底和左右前 45°</span></p>
+        <p><strong>Meshy</strong><span>使用独立的 4 视图组，最多提交 4 张图片</span></p>
       </div>
     </header>
 
@@ -57,22 +57,42 @@
     </section>
 
     <section id="upload-step" class="panel" data-workspace-view="3d">
-      <div class="step-title"><span>01</span><div><h2>上传输入图片</h2><p>AI 模式可上传 2–6 张同一个对象的参考图；也可直接上传现成四视图。</p></div><b id="upload-state" class="step-state active">等待选择</b></div>
+      <div class="step-title"><span>01</span><div><h2>选择模型并上传图片</h2><p>腾讯和 Meshy 使用各自独立的上传组；创建任务后不可互换。</p></div><b id="upload-state" class="step-state active">等待选择</b></div>
       <form id="upload-form" class="stack">
+        <fieldset class="model-provider-options">
+          <legend>先选择 3D 生成模型</legend>
+          <label class="model-provider-option">
+            <input type="radio" name="model-provider" value="hunyuan">
+            <span class="model-provider-card">
+              <span class="model-provider-top"><b>国内模型</b><small>8 视图</small></span>
+              <strong>Hunyuan 3D 3.1</strong>
+              <small>独立上传 1–8 张；生成 3D 时必须保留正视图。</small>
+            </span>
+          </label>
+          <label class="model-provider-option">
+            <input type="radio" name="model-provider" value="meshy" checked>
+            <span class="model-provider-card">
+              <span class="model-provider-top"><b>国外模型</b><small>默认 · 4 视图</small></span>
+              <strong>Meshy 7.1</strong>
+              <small>独立上传 1–4 张；选中的第一张作为主参考。</small>
+            </span>
+          </label>
+          <p id="meshy-balance" class="meshy-balance" role="status" aria-atomic="true">Meshy 剩余积分：正在查询…</p>
+        </fieldset>
         <fieldset class="view-source-options">
-          <legend>选择四视图来源</legend>
+          <legend>选择多视图来源</legend>
           <label class="source-option">
             <input type="radio" name="view-source" value="generated" checked>
-            <span><strong>AI 自动生成四视图</strong><small>上传 2–6 张同一个对象的不同角度或细节图，先确认 AI 描述，再生成四视图。</small></span>
-            <b>约 ¥4/次</b>
+            <span><strong>AI 自动生成多视图</strong><small>上传 2–6 张同一对象参考图，按所选模型生成 8 张或 4 张。</small></span>
+            <b id="generated-view-fee">约 ¥4/次</b>
           </label>
           <label class="source-option">
             <input type="radio" name="view-source" value="uploaded">
-            <span><strong>用户上传视图</strong><small>上传同一对象的 1–4 张图片，按正、左、右、背放入对应位置。</small></span>
+            <span><strong>用户上传视图</strong><small id="uploaded-view-source-copy">Meshy 上传组最多 4 张，与腾讯上传组分开。</small></span>
             <b>本站免费</b>
           </label>
         </fieldset>
-        <p class="input-help source-fee-note">站内服务会生成 4 张图，约 ¥4/次；自行上传图片不收费，主动使用 AI 局部修复另行计费。实际费用与外部平台额度以各平台账单为准。</p>
+        <p id="source-fee-note" class="input-help source-fee-note">Meshy 模式生成 4 张视图；自行上传不收图片生成费。</p>
         <div id="reference-upload" class="reference-upload">
           <p><strong>上传至少 2 张参考图</strong><span>第一张作为主参考，其余图片补充侧面、背面、底部、局部结构或材质信息。请勿混入不同物体。</span></p>
           <label class="dropzone" for="image-input">
@@ -81,12 +101,23 @@
           </label>
           <div id="upload-previews" class="reference-previews"></div>
         </div>
-        <div id="manual-views" class="manual-views hidden">
-          <p><strong>上传 1–4 张视图</strong><span>至少选择一张。腾讯混元需保留正视图；Meshy 可选任意视图。上传后可排除有问题的图片，再确认提交。</span></p>
-          <label>正视图（可拖入）<input id="front-input" type="file" accept="image/png,image/jpeg,image/webp" data-paste-label="正视图"></label>
-          <label>左视图（可拖入）<input id="left-input" type="file" accept="image/png,image/jpeg,image/webp" data-paste-label="左视图"></label>
-          <label>右视图（可拖入）<input id="right-input" type="file" accept="image/png,image/jpeg,image/webp" data-paste-label="右视图"></label>
-          <label>背视图（可拖入）<input id="back-input" type="file" accept="image/png,image/jpeg,image/webp" data-paste-label="背视图"></label>
+        <div id="manual-views-meshy" class="manual-views hidden" data-provider-upload="meshy">
+          <p><strong>Meshy 专用上传组 · 1–4 张</strong><span>这里的图片只用于 Meshy，不会带入腾讯任务。</span></p>
+          <label>正视图<input id="meshy-front-input" type="file" accept="image/png,image/jpeg,image/webp" data-paste-label="Meshy 正视图"></label>
+          <label>左视图<input id="meshy-left-input" type="file" accept="image/png,image/jpeg,image/webp" data-paste-label="Meshy 左视图"></label>
+          <label>右视图<input id="meshy-right-input" type="file" accept="image/png,image/jpeg,image/webp" data-paste-label="Meshy 右视图"></label>
+          <label>背视图<input id="meshy-back-input" type="file" accept="image/png,image/jpeg,image/webp" data-paste-label="Meshy 背视图"></label>
+        </div>
+        <div id="manual-views-hunyuan" class="manual-views hidden" data-provider-upload="hunyuan">
+          <p><strong>腾讯混元专用上传组 · 1–8 张</strong><span>这里的图片只用于腾讯；提交 3D 前必须保留正视图。</span></p>
+          <label>正视图<input id="hunyuan-front-input" type="file" accept="image/png,image/jpeg,image/webp" data-paste-label="腾讯正视图"></label>
+          <label>左视图<input id="hunyuan-left-input" type="file" accept="image/png,image/jpeg,image/webp" data-paste-label="腾讯左视图"></label>
+          <label>右视图<input id="hunyuan-right-input" type="file" accept="image/png,image/jpeg,image/webp" data-paste-label="腾讯右视图"></label>
+          <label>背视图<input id="hunyuan-back-input" type="file" accept="image/png,image/jpeg,image/webp" data-paste-label="腾讯背视图"></label>
+          <label>顶视图<input id="hunyuan-top-input" type="file" accept="image/png,image/jpeg,image/webp" data-paste-label="腾讯顶视图"></label>
+          <label>底视图<input id="hunyuan-bottom-input" type="file" accept="image/png,image/jpeg,image/webp" data-paste-label="腾讯底视图"></label>
+          <label>左前 45°<input id="hunyuan-left_front-input" type="file" accept="image/png,image/jpeg,image/webp" data-paste-label="腾讯左前 45 度"></label>
+          <label>右前 45°<input id="hunyuan-right_front-input" type="file" accept="image/png,image/jpeg,image/webp" data-paste-label="腾讯右前 45 度"></label>
         </div>
         <button id="upload-submit" class="primary" type="submit">上传并分析参考图</button>
       </form>
@@ -166,26 +197,7 @@
 
     <section id="generate-step" class="panel" data-workspace-view="3d">
       <div class="step-title"><span>04</span><div><h2>生成 STL</h2><p id="model-provider-heading">确认所选视图后生成 STL，完成后可直接下载。</p></div><b id="generate-state" class="step-state">等待确认</b></div>
-      <fieldset class="model-provider-options">
-        <legend>选择生成模型</legend>
-        <label class="model-provider-option">
-          <input type="radio" name="model-provider" value="hunyuan">
-          <span class="model-provider-card">
-            <span class="model-provider-top"><b>国内模型</b><small>腾讯混元</small></span>
-            <strong>Hunyuan 3D 3.1</strong>
-            <small>保留正视图，其他视角可选，适合优先使用国内服务的任务。</small>
-          </span>
-        </label>
-        <label class="model-provider-option">
-          <input type="radio" name="model-provider" value="meshy" checked>
-          <span class="model-provider-card">
-            <span class="model-provider-top"><b>国外模型</b><small>默认</small></span>
-            <strong>Meshy 7.1</strong>
-            <small>支持 1–4 张图片，按正、左、右、背顺序选出的第一张作为主参考。</small>
-          </span>
-        </label>
-        <p id="meshy-balance" class="meshy-balance" role="status" aria-atomic="true">Meshy 剩余积分：正在查询…</p>
-      </fieldset>
+      <p id="locked-provider-summary" class="provider-lock-summary">本任务将使用上传时选定的 3D 模型。</p>
       <p id="model-input-summary" class="input-help" role="status" aria-live="polite">请先选择并确认参与 3D 的视图。</p>
       <div id="meshy-image-enhancement-option" class="model-enhancement-option">
         <label for="meshy-image-enhancement">
@@ -263,11 +275,11 @@
       <button id="guide-close" type="button" aria-label="关闭使用说明">关闭 ×</button>
     </header>
     <div class="guide-content">
-      <p class="guide-lead">“图生 3D”用于根据产品图片生成 STL 三维模型。你可以上传 2–6 张同一个对象的参考图，先确认 AI 对图片的描述，再确认四视图并生成 STL。也可以自行上传现成四视图。</p>
+      <p class="guide-lead">“图生 3D”用于根据产品图片生成 STL 三维模型。先选择腾讯混元或 Meshy，再上传或生成该模型专用的多视图。腾讯最多 8 张，Meshy 最多 4 张。</p>
       <section class="guide-source-choice">
-        <strong>四视图有两种来源</strong>
-        <p><b>站内 AI 自动生成：</b>上传 2–6 张同一对象的参考图，由本站生成正、左、右、背四张图。费用包含提示词、参考图片和生成图片，按实际调用计费；重新生成或局部修复会另计费用。</p>
-        <p><b>自行上传：</b>先使用豆包等网页 AI 生成四视图，再上传到本站；本站不收图片生成费。</p>
+        <strong>多视图有两种来源</strong>
+        <p><b>站内 AI 自动生成：</b>上传 2–6 张同一对象的参考图。腾讯任务生成 8 个视角，Meshy 任务生成 4 个视角；重新生成或局部修复按实际调用计费。</p>
+        <p><b>自行上传：</b>腾讯和 Meshy 有分开的上传组，切换模型不会把一组视图当成另一组提交。</p>
         <small>以上价格为估算。实际费用以及豆包等外部平台的免费额度，以各平台账单和规则为准。后续生成 STL 会调用你选择的国内或国外模型并产生相应费用。</small>
       </section>
 
@@ -279,7 +291,7 @@
           <li>页面右侧会显示完整的图生 3D 工作区。</li>
         </ol>
         <p>页面分为四个步骤：</p>
-        <ol><li>上传参考图或四视图</li><li>确认 AI 图片描述</li><li>生成并确认四视图</li><li>生成 STL</li></ol>
+        <ol><li>选择模型并上传图片</li><li>确认 AI 图片描述</li><li>生成并确认多视图</li><li>生成 STL</li></ol>
       </details>
 
       <details>
@@ -298,7 +310,7 @@
       </details>
 
       <details>
-        <summary>三、四视图来源</summary>
+        <summary>三、多视图来源</summary>
         <p><b>注意⚠️：</b>两种方法对于生成质量和需不需要微调没有多大区别。只要图片完整大概率都能一次性生成，如果图片不完整（比如看不到底部）大概率还是需要用提示词微调几次。</p>
         <h3>方式 A：AI 自动生成</h3>
         <p>让网站上的 AI 自动生成四个视角的图片，有问题直接在网站上微调。</p>
@@ -309,14 +321,13 @@
 
       <details>
         <summary>四、检查和调整视图</summary>
-        <p>视图区域会同时显示：</p>
-        <ul><li>正视图</li><li>左视图</li><li>右视图</li><li>背视图</li></ul>
+        <p>Meshy 显示正、左、右、背 4 个视角；腾讯另增加顶、底、左前 45°、右前 45°，共 8 个视角。</p>
         <h3>网站 AI 生成结果需要调整</h3>
         <ul>
           <li>局部问题可点击“涂抹局部修复”，涂选要修改的部分并填写要求；未涂区域保留原图。支持擦除、撤销和调整画笔。</li>
           <li>需要整图调整时，在对应视图下输入修改要求后点击“微调”；整体方向错误可使用单张重试。</li>
           <li>先检查“AI 对图片的描述”，必要时直接修改，确认后才能生成四视图。</li>
-          <li>点击“重新生成全部”会重新调用四个视角，可能再次产生费用。</li>
+          <li>点击“重新生成全部”会按当前模型重新调用 8 个或 4 个视角，可能再次产生费用。</li>
           <li>如果只有一张生成失败，系统会保留已经成功的图片；再次操作时只重试未完成视图。</li>
           <li>视角检查仅提供建议。不可信的图片可点击“排除此视图”，也可单独重试。生成 STL 只使用所选图片；保存到四视图库仍需四张当前版本图片齐全。</li>
         </ul>

@@ -2,7 +2,10 @@ const $ = (selector) => document.querySelector(selector);
 if (new URLSearchParams(location.search).get("embedded") === "1") {
   document.body.classList.add("embedded");
 }
-const labels = { front: "正视图", left: "左视图", right: "右视图", back: "背视图" };
+const labels = {
+  front: "正视图", left: "左视图", right: "右视图", back: "背视图",
+  top: "顶视图", bottom: "底视图", left_front: "左前 45°", right_front: "右前 45°",
+};
 const allViews = ["front", "left", "right", "back"];
 localStorage.removeItem("image3d-session");
 let session = null;
@@ -43,7 +46,7 @@ const workspaceContent = {
   "3d": {
     eyebrow: "灵界 · GPT MULTIVIEW · IMAGE TO 3D",
     title: "图生 3D",
-    copy: "上传多张同一个对象的参考图，先确认 AI 对主体的理解，再确认四视图并生成 STL 模型。",
+    copy: "先选择 3D 模型，再上传或生成对应的多视图：腾讯最多 8 张，Meshy 最多 4 张。",
   },
   library: {
     eyebrow: "灵界 · MULTIVIEW LIBRARY",
@@ -257,7 +260,7 @@ function escapeHtml(value) {
 
 function renderViews(views = {}) {
   const uploaded = state?.view_source === "uploaded";
-  $("#views-grid").innerHTML = allViews.map((view) => {
+  $("#views-grid").innerHTML = currentViewTypes().map((view) => {
     const item = views[view];
     const excluded = (state?.excluded_3d_views || []).includes(view);
     const toggle = `<button type="button" class="view-use-toggle" data-toggle-model-view="${view}" aria-label="${labels[view]}参与 3D 生成" aria-pressed="${!excluded}">${excluded ? "+ 恢复参与" : "× 排除此视图"}</button>`;
@@ -294,6 +297,13 @@ function selectedViewMode() {
   return $("#view-mode").value === "print_sculpture" ? "print_sculpture" : "faithful";
 }
 
+function currentViewTypes() {
+  if (Array.isArray(state?.view_types) && state.view_types.length) return state.view_types;
+  return selectedModelProvider() === "hunyuan"
+    ? [...allViews, "top", "bottom", "left_front", "right_front"]
+    : allViews;
+}
+
 function viewModeChanged() {
   return Boolean(state) && state.view_source !== "uploaded"
     && selectedViewMode() !== (state.view_mode || "faithful");
@@ -312,11 +322,15 @@ function canEditViewMask(view) {
 }
 
 function currentViewsReady() {
+  return Boolean(state) && currentViewTypes().every(isCurrentView);
+}
+
+function coreViewsReady() {
   return Boolean(state) && allViews.every(isCurrentView);
 }
 
 function selectedModelViews() {
-  return allViews.filter(view => !(state?.excluded_3d_views || []).includes(view));
+  return currentViewTypes().filter(view => !(state?.excluded_3d_views || []).includes(view));
 }
 
 function modelViewsReady() {
@@ -330,17 +344,18 @@ function canSelectModelViews() {
 }
 
 async function toggleModelView(view) {
-  if (!allViews.includes(view) || !canSelectModelViews()) return;
+  const viewTypes = currentViewTypes();
+  if (!viewTypes.includes(view) || !canSelectModelViews()) return;
   const excluded = new Set(state.excluded_3d_views || []);
   if (excluded.has(view)) excluded.delete(view);
   else excluded.add(view);
-  if (excluded.size === allViews.length) return notify("至少保留一张视图参与 3D 生成", true);
+  if (excluded.size === viewTypes.length) return notify("至少保留一张视图参与 3D 生成", true);
   try {
     clearError();
     setActionInFlight(true);
     render(await api(`/api/sessions/${session.id}/model-views`, {
       method: "PATCH", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ excluded_views: allViews.filter(name => excluded.has(name)) }),
+      body: JSON.stringify({ excluded_views: viewTypes.filter(name => excluded.has(name)) }),
     }));
     notify(excluded.has(view) ? `${labels[view]}已排除，请重新确认所选视图` : `${labels[view]}已恢复参与，请重新确认所选视图`);
   } catch (error) { showError(error); await refresh(); }
@@ -364,6 +379,7 @@ function syncControls() {
     : state.view_mode === "print_sculpture" ? "当前：打印雕塑。保留原图配色，请在四视图中核对发束、饰品和局部加厚是否符合预期。"
     : "当前：忠实还原，不启用打印造型调整。";
   const viewsReady = currentViewsReady();
+  const viewTypes = currentViewTypes();
   const selected = selectedModelViews();
   const selectedReady = modelViewsReady();
   const review = state?.view_review;
@@ -386,12 +402,12 @@ function syncControls() {
   $("#review-views").classList.toggle("hidden", uploaded);
   $("#generate-views").disabled = !canGenerateViews || actionInFlight || (viewsReady && failedViews.length === 0);
   if (!$("#generate-views").dataset.busy) {
-    $("#generate-views").textContent = failedViews.length ? "重试问题视角" : "生成 / 补全四视图";
+    $("#generate-views").textContent = failedViews.length ? "重试问题视角" : `生成 / 补全 ${viewTypes.length} 视图`;
   }
   $("#regenerate-views").disabled = !canGenerateViews || !viewsReady || actionInFlight;
   $("#review-views").disabled = modeChanged || !viewsReady || Boolean(review) || actionInFlight || !["VIEWS_REVIEW", "VIEWS_CONFIRMED", "CONFIRMED", "FAILED"].includes(status);
   $("#confirm-views").disabled = !approved || status !== "VIEWS_REVIEW" || actionInFlight;
-  $("#save-view-folder").disabled = modeChanged || !viewsReady || viewsBusy || actionInFlight;
+  $("#save-view-folder").disabled = modeChanged || !coreViewsReady() || viewsBusy || actionInFlight;
   document.querySelectorAll("[data-toggle-model-view]").forEach((button) => {
     button.disabled = !canSelectModelViews();
   });
@@ -402,7 +418,7 @@ function syncControls() {
   selectionSummary.classList.toggle("hidden", !state);
   selectionSummary.textContent = `${state?.confirmed_at ? "已确认" : "已选择"} ${selected.length} 张参与 3D：${selected.map(view => labels[view]).join("、")}。`
     + (selectedReady ? "排除的图片仍保留，提交前可恢复；更改后需重新确认。" : "请补全所选视图，或排除不使用的视角。")
-    + (selected.length < 4 ? "缺少的角度由模型推测，请核对结果。" : "");
+    + (selected.length < viewTypes.length ? "缺少的角度由模型推测，请核对结果。" : "");
   document.querySelectorAll("[data-refine], [data-retry-view], .refine input").forEach((control) => {
     control.disabled = modeChanged || actionInFlight || status !== "VIEWS_REVIEW";
   });
@@ -413,10 +429,10 @@ function syncControls() {
   summary.classList.toggle("hidden", uploaded || !state);
   summary.textContent = modeChanged ? "造型模式尚未应用，请先应用模式并确认描述，再重新生成四视图。"
     : status === "REVIEWING_VIEWS" ? "正在检查重复图片、观察方向和主体一致性…"
-    : !viewsReady ? "整套视角检查需要四张当前图片；生成 3D 只需补全并确认所选的视图。"
+    : !viewsReady ? `整套视角检查需要 ${viewTypes.length} 张当前图片；生成 3D 只需补全并确认所选的视图。`
     : reviewFailed ? `${failedViews.length ? failedViews.map((view) => labels[view]).join("、") + "未通过检查" : "检查发现问题"}。检查结果仅供参考，可排除不可信的视图或单独重试，也可人工确认后继续。`
     : review?.status === "passed" ? "视角检查通过，请核对所选图片后确认。"
-    : "四张图已齐全，视角检查尚未完成。可以直接确认所选图片，也可选择检查。";
+    : `${viewTypes.length} 张图已齐全，视角检查尚未完成。可以直接确认所选图片，也可选择检查。`;
   if (!$("#confirm-views").dataset.busy) {
     $("#confirm-views").textContent = state?.confirmed_at ? `已确认 ${selected.length} 张 ✓` : `确认所选 ${selected.length} 张视图`;
   }
@@ -430,7 +446,7 @@ function syncControls() {
   const canSubmit3d = approved && !frontRequired && ["VIEWS_CONFIRMED", "CONFIRMED", "FAILED"].includes(status) && Boolean(state?.confirmed_at);
   generateButton.disabled = !canSubmit3d || actionInFlight;
   document.querySelectorAll('input[name="model-provider"]').forEach((input) => {
-    input.disabled = running || actionInFlight;
+    input.disabled = Boolean(state?.model_provider) || running || actionInFlight;
   });
   const meshySelected = selectedModelProvider() === "meshy";
   $("#meshy-image-enhancement-option").classList.toggle("hidden", !meshySelected);
@@ -451,7 +467,7 @@ function syncControls() {
       : status === "REFERENCES_READY" ? "确认当前图片并分析参考图" : "上传并分析参考图";
   }
 
-  setStepState("#upload-state", !state ? "等待上传" : uploaded ? `${Object.keys(state.views || {}).length} 张已上传` : `${state.reference_images?.length || 1} 张已上传`, Boolean(state), false, Boolean(state));
+  setStepState("#upload-state", !state ? "等待上传" : uploaded ? `${Object.keys(state.views || {}).length} 张已上传 · ${selectedModelProvider() === "hunyuan" ? "腾讯" : "Meshy"}` : `${state.reference_images?.length || 1} 张已上传`, Boolean(state), false, Boolean(state));
   if (!state) setStepState("#description-state", "等待分析", false, false);
   else if (uploaded) setStepState("#description-state", "无需分析", false, false, true);
   else if (status === "ANALYZING_REFERENCES") setStepState("#description-state", "正在分析", true, false);
@@ -487,7 +503,7 @@ function setStepState(selector, text, active = false, error = false, success = f
 function render(next) {
   state = next;
   $("#view-mode").value = state?.view_mode || "faithful";
-  const savedProvider = (state?.model_task || state?.hunyuan_task)?.provider;
+  const savedProvider = state?.model_provider || (state?.model_task || state?.hunyuan_task)?.provider;
   const savedProviderInput = savedProvider && document.querySelector(`input[name="model-provider"][value="${savedProvider}"]`);
   if (savedProviderInput) savedProviderInput.checked = true;
   updateModelProvider();
@@ -951,11 +967,14 @@ $("#image-input").addEventListener("change", (event) => {
 function updateViewSource() {
   const sourceInputs = [...document.querySelectorAll('input[name="view-source"]')];
   const uploaded = sourceInputs.find((input) => input.checked).value === "uploaded";
+  const provider = selectedModelProvider();
   sourceInputs.forEach((input) => input.closest(".source-option").classList.toggle("selected", input.checked));
   $("#reference-upload").classList.toggle("hidden", uploaded);
-  $("#manual-views").classList.toggle("hidden", !uploaded);
+  document.querySelectorAll("[data-provider-upload]").forEach((group) => {
+    group.classList.toggle("hidden", !uploaded || group.dataset.providerUpload !== provider);
+  });
   $("#image-input").required = !uploaded;
-  allViews.forEach((view) => { $(`#${view}-input`).required = false; });
+  document.querySelectorAll("[data-provider-upload] input[type=file]").forEach((input) => { input.required = false; });
   $("#upload-submit").textContent = uploaded ? "上传所选视图" : "上传并分析参考图";
 }
 
@@ -964,7 +983,7 @@ document.querySelectorAll('input[name="view-source"]').forEach((input) => input.
 const modelProviderDetails = {
   hunyuan: {
     name: "腾讯混元 HY 3.1",
-    note: "只提交已确认的视图；正视图必须保留，左、右、背可选，支持只用正视图。模型生成按实际调用收费。",
+    note: "只提交腾讯专用组中已确认的 1–8 张视图；正视图必须保留。模型生成按实际调用收费。",
   },
   meshy: {
     name: "Meshy 7.1",
@@ -1001,8 +1020,18 @@ function updateModelProvider() {
   const details = modelProviderDetails[provider];
   $("#model-provider-heading").textContent = `确认所选视图后，提交${details.name}生成 STL，完成后可直接下载。`;
   $("#model-provider-note").textContent = details.note;
+  $("#locked-provider-summary").textContent = state?.model_provider
+    ? `当前任务已绑定 ${details.name}，使用独立的 ${provider === "hunyuan" ? 8 : 4} 视图组。`
+    : state ? `这是旧版未绑定任务，本次将使用 ${details.name}。`
+      : `本任务将使用 ${details.name}。`;
+  $("#generated-view-fee").textContent = provider === "hunyuan" ? "约 ¥8/次" : "约 ¥4/次";
+  $("#uploaded-view-source-copy").textContent = provider === "hunyuan"
+    ? "腾讯专用上传组最多 8 张，与 Meshy 上传组分开。"
+    : "Meshy 专用上传组最多 4 张，与腾讯上传组分开。";
+  $("#source-fee-note").textContent = `${provider === "hunyuan" ? "腾讯模式生成 8 张视图" : "Meshy 模式生成 4 张视图"}；自行上传不收图片生成费。`;
   $("#meshy-balance").classList.toggle("hidden", provider !== "meshy");
   if (provider === "meshy") loadMeshyBalance();
+  updateViewSource();
 }
 
 document.querySelectorAll('input[name="model-provider"]').forEach((input) => input.addEventListener("change", () => {
@@ -1029,6 +1058,7 @@ async function uploadSelectedReferences(button) {
     form.set("image", await compressedFile(referenceFiles[0]));
     form.set("prompt", "");
     form.set("view_source", "generated");
+    form.set("model_provider", selectedModelProvider());
     const result = await api("/api/sessions", { method: "POST", body: form, timeout: 120_000 });
     session = { id: result.session_id, token: result.access_token };
     pendingReferenceFiles = referenceFiles;
@@ -1045,8 +1075,13 @@ async function uploadSelectedReferences(button) {
 }
 
 async function uploadManualViews(button) {
-  const files = Object.fromEntries(allViews.map(view => [view, $(`#${view}-input`).files?.[0]]));
-  const selected = allViews.filter(view => files[view]);
+  const provider = selectedModelProvider();
+  const viewTypes = currentViewTypes();
+  const files = Object.fromEntries(viewTypes.map(view => [
+    view,
+    $(`#${provider}-${view}-input`)?.files?.[0] || $(`#${view}-input`)?.files?.[0],
+  ]));
+  const selected = viewTypes.filter(view => files[view]);
   if (!selected.length) throw new Error("请至少选择一张视图");
   setBusy(button, true, "正在上传视图…");
   const primary = selected[0];
@@ -1054,6 +1089,7 @@ async function uploadManualViews(button) {
   form.set("image", await compressedFile(files[primary]));
   form.set("prompt", "");
   form.set("view_source", "uploaded");
+  form.set("model_provider", provider);
   form.set("initial_view", primary);
   const result = await api("/api/sessions", { method: "POST", body: form, timeout: 120_000 });
   session = { id: result.session_id, token: result.access_token };
@@ -1067,7 +1103,7 @@ async function uploadManualViews(button) {
   }
   render(await api(`/api/sessions/${session.id}/model-views`, {
     method: "PATCH", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ excluded_views: allViews.filter(view => !selected.includes(view)) }),
+    body: JSON.stringify({ excluded_views: viewTypes.filter(view => !selected.includes(view)) }),
   }));
   notify(`${selected.length} 张视图已上传，请核对并确认参与 3D 的图片`);
 }
@@ -1114,9 +1150,10 @@ async function generateViews(button, regenerateAll = false, requestedViews = nul
         method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ prompt }),
       }));
     }
-    const missing = allViews.filter((view) => !isCurrentView(view));
-    const requested = requestedViews || (regenerateAll ? allViews : [...missing, ...(state?.view_review?.failed_views || [])]);
-    const views = allViews.filter((view) => requested.includes(view));
+    const viewTypes = currentViewTypes();
+    const missing = viewTypes.filter((view) => !isCurrentView(view));
+    const requested = requestedViews || (regenerateAll ? viewTypes : [...missing, ...(state?.view_review?.failed_views || [])]);
+    const views = viewTypes.filter((view) => requested.includes(view));
     if (!views.length) {
       await reviewCurrentViews(button);
       return;
@@ -1668,7 +1705,7 @@ async function loadViewLibrary() {
 
 $("#save-view-folder").addEventListener("click", () => {
   if (actionInFlight || ["GENERATING_VIEWS", "REVIEWING_VIEWS"].includes(state?.status)) return;
-  if (!session || viewModeChanged() || !currentViewsReady()) return notify("请先完成当前描述和模式的四视图", true);
+  if (!session || viewModeChanged() || !coreViewsReady()) return notify("请先完成当前描述和模式的正、左、右、背四视图", true);
   $("#save-view-form").reset();
   $("#save-view-dialog").showModal();
   $("#view-folder-name").focus();

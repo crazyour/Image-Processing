@@ -19,12 +19,23 @@ from vercel_app.settings import SettingsError, hunyuan_settings, meshy_settings,
 VIEW_TYPES = ("front", "left", "right", "back")
 GENERATED_VIEWS = ("left", "right", "back")
 AI_GENERATED_VIEWS = VIEW_TYPES
-VIEW_NAMES = {"front": "正视图", "left": "左视图", "right": "右视图", "back": "背视图"}
+HUNYUAN_VIEW_TYPES = (
+    "front", "left", "right", "back", "top", "bottom", "left_front", "right_front",
+)
+ALL_VIEW_TYPES = HUNYUAN_VIEW_TYPES
+VIEW_NAMES = {
+    "front": "正视图", "left": "左视图", "right": "右视图", "back": "背视图",
+    "top": "顶视图", "bottom": "底视图", "left_front": "左前 45°", "right_front": "右前 45°",
+}
 VIEW_DIRECTIONS = {
     "front": "相机位于主体正前方（0°），朝向主体正面，不得是斜前视图。",
     "left": "相机位于主体自身左侧（相对正面90°），严格左侧面；主体的前方指向画面右侧。",
     "right": "相机位于主体自身右侧（与左视图相反180°），严格右侧面；主体的前方指向画面左侧。",
     "back": "相机位于主体正后方（相对正面180°），显示背部，不得重复正面或斜后视图。",
+    "top": "相机位于主体正上方，垂直向下俯视，不得是斜上方视图。",
+    "bottom": "相机位于主体正下方，垂直向上仰视，完整展示底部结构。",
+    "left_front": "相机位于主体左前方 45°，保持水平视线，同时展示正面和主体左侧。",
+    "right_front": "相机位于主体右前方 45°，保持水平视线，同时展示正面和主体右侧。",
 }
 SOURCE_VIEW_NAMES = {
     "FRONT": "正面", "FRONT_THREE_QUARTER": "斜前方", "SIDE": "侧面",
@@ -72,7 +83,7 @@ PRINT_SCULPTURE_CONSTRAINT = (
     "保留原图配色、材质表现、纹理和风格，不额外改成黑白、白模或黏土效果。"
     "主体身份、姿势、比例和主要轮廓不变；仅将细碎发丝整理为清晰连续的实体发束，"
     "减少穿插和封闭夹缝，适度加厚薄衣摆、细饰品并可靠连接，不能粘合手指或抹成团。"
-    "四视图使用同一发束走向、部件和连接布局。完整居中、正交、白背景、中性光；"
+    "所有视图使用同一发束走向、部件和连接布局。完整居中、正交、白背景、中性光；"
     "不新增底座、打印支撑、文字或装饰。"
 )
 
@@ -578,7 +589,7 @@ def submit_hunyuan(front_url: str, view_urls: dict[str, str], options: dict, mod
         "image_url": front_url,
         "multi_view_images": [
             {"view_type": view, "view_image_url": view_urls[view]}
-            for view in GENERATED_VIEWS if view_urls.get(view)
+            for view in HUNYUAN_VIEW_TYPES[1:] if view_urls.get(view)
         ],
         "generate_type": "Geometry",
         "enable_pbr": False,
@@ -612,7 +623,7 @@ def submit_meshy(front_url: str, view_urls: dict[str, str], options: dict,
     _require_fixed_model_quality(options)
     config = _meshy_config()
     payload: dict = {
-        "image_urls": [front_url, *[view_urls[view] for view in GENERATED_VIEWS if view_urls.get(view)]],
+        "image_urls": [front_url, *[view_urls[view] for view in VIEW_TYPES if view_urls.get(view)]],
         "ai_model": model,
         "geometry_resolution": "2k",
         # Keep enhancement opt-in: Meshy may redraw details before reconstruction.

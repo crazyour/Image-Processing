@@ -18,7 +18,7 @@ from vercel_app.multiview import (
     current_review, local_view_checks, normalize_review, review_signature, review_views,
 )
 from vercel_app.store import load_session, save_session
-from vercel_app.workflow import (VIEW_TYPES, VIEW_NAMES, WorkflowError, view_prompt,
+from vercel_app.workflow import (HUNYUAN_VIEW_TYPES, VIEW_TYPES, VIEW_NAMES, WorkflowError, view_prompt,
                                  CONSISTENCY_CONSTRAINT, PRINT_SCULPTURE_CONSTRAINT, effective_prompt)
 
 
@@ -40,6 +40,30 @@ def accepted_result():
 
 
 class MultiviewChecksTests(unittest.TestCase):
+    @patch("vercel_app.multiview._openai_config", return_value=Mock(base_url="https://example.invalid", api_key="test"))
+    @patch("vercel_app.multiview.httpx.Client")
+    def test_hunyuan_review_uses_all_eight_view_labels(self, client, config):
+        result = {view: {
+            "actual_view": view, "confidence": 0.95, "same_subject": True,
+            "orthographic": True, "symmetric": False, "duplicate_of": "", "issue": "",
+        } for view in HUNYUAN_VIEW_TYPES}
+        post = client.return_value.__enter__.return_value.post
+        post.return_value = httpx.Response(200, json={"output": [{"content": [{
+            "type": "output_text",
+            "text": json.dumps({"views": [{"view": view, **item} for view, item in result.items()]}),
+        }]}]})
+
+        review, _ = review_views(
+            {view: png(i) for i, view in enumerate(HUNYUAN_VIEW_TYPES)},
+            png(), "test-model", {"similar_pairs": []},
+        )
+
+        self.assertEqual(set(review["views"]), set(HUNYUAN_VIEW_TYPES))
+        payload = post.call_args.kwargs["json"]
+        enum = payload["text"]["format"]["schema"]["properties"]["views"]["items"]["properties"]["view"]["enum"]
+        self.assertEqual(enum, list(HUNYUAN_VIEW_TYPES))
+        self.assertEqual(len(payload["input"][0]["content"]), 10)  # instruction + reference + eight views
+
     def test_faithful_mode_preserves_existing_prompt(self):
         expected = f"主体要求：\n彩色角色\n\n跨视角固定约束：\n{CONSISTENCY_CONSTRAINT}"
         self.assertEqual(effective_prompt("彩色角色"), expected)
@@ -217,6 +241,19 @@ class MultiviewWorkflowTests(unittest.TestCase):
 
     def post(self, suffix, **kwargs):
         return self.client.post(self.path + suffix, headers=self.headers, **kwargs)
+
+    def test_new_hunyuan_session_is_bound_to_its_eight_view_group(self):
+        created = self.client.post(
+            "/api/sessions",
+            files={"image": ("source.png", png(5), "image/png")},
+            data={"view_source": "generated", "model_provider": "hunyuan"},
+        )
+        self.assertEqual(created.status_code, 200, created.text)
+        body = created.json()
+        self.assertEqual(body["model_provider"], "hunyuan")
+        self.assertEqual(body["view_types"], list(HUNYUAN_VIEW_TYPES))
+        stored, _ = load_session(body["session_id"], body["access_token"])
+        self.assertEqual(stored["model_provider"], "hunyuan")
 
     def change_mode(self, mode):
         state, _ = load_session(self.session_id, self.token)

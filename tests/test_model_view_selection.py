@@ -7,7 +7,7 @@ from PIL import Image
 import app as app_module
 import test_mesh_smoothing_workflow as fixtures
 from vercel_app.store import load_session
-from vercel_app.workflow import submit_meshy, submit_hunyuan
+from vercel_app.workflow import HUNYUAN_VIEW_TYPES, submit_meshy, submit_hunyuan
 
 
 VIEWS = ("front", "left", "right", "back")
@@ -57,6 +57,36 @@ class ModelViewSelectionTests(unittest.TestCase):
                 self.assertEqual(response.json()["model_task"]["request"]["image_enhancement"], expected)
                 saved, _ = load_session(self.sid, self.token)
                 self.assertEqual(saved["model_task"]["request"]["image_enhancement"], expected)
+
+    def test_hunyuan_bound_session_confirms_and_submits_eight_views(self):
+        views = {
+            view: {"url": f"https://example.invalid/{view}.png", "prompt_revision": 1,
+                   "revision": 1, "sha256": view}
+            for view in HUNYUAN_VIEW_TYPES
+        }
+        self.ready(model_provider="hunyuan", views=views)
+        response = self.client.get(self.base, headers=self.headers)
+        self.assertEqual(response.json()["view_types"], list(HUNYUAN_VIEW_TYPES))
+        self.assertEqual(self.confirm().status_code, 200)
+        with patch.object(app_module, "reserve_usage", return_value="reserved"), \
+                patch.object(app_module, "record_usage"), \
+                patch.object(app_module, "submit_hunyuan", return_value=({"id": "eight-view-task"}, "hy-3d-3.1")) as submit:
+            generated = self.generate("hunyuan")
+        self.assertEqual(generated.status_code, 200, generated.text)
+        self.assertEqual(submit.call_args.args[0], "https://example.invalid/front.png")
+        self.assertEqual(submit.call_args.args[1], {
+            view: f"https://example.invalid/{view}.png" for view in HUNYUAN_VIEW_TYPES[1:]
+        })
+        self.assertEqual(generated.json()["model_task"]["input_views"], list(HUNYUAN_VIEW_TYPES))
+
+    def test_provider_bound_upload_group_cannot_be_submitted_to_the_other_model(self):
+        self.ready(model_provider="meshy")
+        self.assertEqual(self.confirm().status_code, 200)
+        with patch.object(app_module, "reserve_usage") as reserve:
+            response = self.generate("hunyuan")
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(response.json()["code"], "MODEL_PROVIDER_MISMATCH")
+        reserve.assert_not_called()
 
     def test_every_nonempty_subset_is_confirmed_and_only_selected_urls_are_submitted(self):
         for count in range(1, 5):

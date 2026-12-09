@@ -22,6 +22,20 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class Image3DModeTests(unittest.TestCase):
+    def test_provider_specific_upload_groups_are_separate_in_the_ui(self):
+        html = (ROOT / "image3d_frontend" / "index.html").read_text(encoding="utf-8")
+        javascript = (ROOT / "image3d_frontend" / "app.js").read_text(encoding="utf-8")
+
+        self.assertIn('id="manual-views-meshy"', html)
+        self.assertIn('id="manual-views-hunyuan"', html)
+        self.assertNotIn('id="front-input"', html)
+        for view in ("front", "left", "right", "back"):
+            self.assertIn(f'id="meshy-{view}-input"', html)
+        for view in ("front", "left", "right", "back", "top", "bottom", "left_front", "right_front"):
+            self.assertIn(f'id="hunyuan-{view}-input"', html)
+        self.assertIn('form.set("model_provider", selectedModelProvider())', javascript)
+        self.assertIn('group.dataset.providerUpload !== provider', javascript)
+
     def test_backend_defaults_to_fixed_detailed_geometry(self):
         self.assertEqual(QUALITY_LEVELS, {"good"})
         self.assertEqual(app_module.Generate3DRequest().quality, "good")
@@ -92,6 +106,28 @@ class Image3DModeTests(unittest.TestCase):
         self.assertFalse(payload["enable_pbr"])
         self.assertEqual(payload["face_count"], 1_000_000)
         self.assertEqual(payload["result_format"], "STL")
+
+    @patch("vercel_app.workflow._hunyuan_config")
+    @patch("vercel_app.workflow.httpx.Client")
+    def test_hunyuan_31_sends_all_eight_supported_views(self, client_class, config):
+        config.return_value = Mock(base_url="https://example.invalid", api_key="test-key")
+        response = Mock(status_code=200)
+        response.json.return_value = {"id": "eight-view-task", "status": "queued"}
+        client_class.return_value.__enter__.return_value.post.return_value = response
+        secondary = ("left", "right", "back", "top", "bottom", "left_front", "right_front")
+
+        submit_hunyuan(
+            "https://example.com/front.png",
+            {view: f"https://example.com/{view}.png" for view in secondary},
+            {"quality": "good", "result_format": "STL"},
+            "hy-3d-3.1",
+        )
+
+        payload = client_class.return_value.__enter__.return_value.post.call_args.kwargs["json"]
+        self.assertEqual(payload["multi_view_images"], [
+            {"view_type": view, "view_image_url": f"https://example.com/{view}.png"}
+            for view in secondary
+        ])
 
     @patch("vercel_app.workflow._hunyuan_config")
     @patch("vercel_app.workflow.httpx.Client")

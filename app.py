@@ -116,6 +116,7 @@ from vercel_app.usage import (
 from vercel_app.workflow import (
     AI_GENERATED_VIEWS,
     GENERATED_VIEWS,
+    HUNYUAN_VIEW_TYPES,
     VIEW_NAMES,
     WorkflowError,
     analyze_images,
@@ -327,7 +328,7 @@ class PromptUpdate(BaseModel):
 
 
 class ViewGenerationRequest(BaseModel):
-    views: list[str] = Field(default_factory=lambda: list(AI_GENERATED_VIEWS))
+    views: list[str] | None = None
     single_step: bool = False
 
 
@@ -339,7 +340,7 @@ class ViewRefinementRequest(BaseModel):
 
 
 class ModelViewSelection(BaseModel):
-    excluded_views: list[Literal["front", "left", "right", "back"]] = Field(max_length=3)
+    excluded_views: list[str] = Field(max_length=7)
 
 
 class TextureEditRequest(BaseModel):
@@ -689,6 +690,14 @@ def _load(session_id: str, token: str | None) -> tuple[dict, int]:
     return state, version
 
 
+def _session_model_provider(state: dict) -> str:
+    return state.get("model_provider") or "meshy"
+
+
+def _session_view_types(state: dict) -> tuple[str, ...]:
+    return HUNYUAN_VIEW_TYPES if _session_model_provider(state) == "hunyuan" else AI_GENERATED_VIEWS
+
+
 def _views_current(state: dict, selected_views=None) -> bool:
     views = state.get("views", {})
     return all(
@@ -696,13 +705,13 @@ def _views_current(state: dict, selected_views=None) -> bool:
         and views[view].get("prompt_revision") == state.get("prompt_revision")
         and (state.get("view_source") == "uploaded"
              or views[view].get("view_mode", "faithful") == state.get("view_mode", "faithful"))
-        for view in (AI_GENERATED_VIEWS if selected_views is None else selected_views)
+        for view in (_session_view_types(state) if selected_views is None else selected_views)
     )
 
 
 def _selected_model_views(state: dict) -> list[str]:
     excluded = state.get("excluded_3d_views") or []
-    return [view for view in AI_GENERATED_VIEWS if view not in excluded]
+    return [view for view in _session_view_types(state) if view not in excluded]
 
 
 def _model_views_ready(state: dict) -> bool:
@@ -742,6 +751,8 @@ def _response(state: dict, *, token: str | None = None) -> dict:
         "prompt_revision": state.get("prompt_revision", 1),
         "views_stale": not _views_current(state),
         "views": state.get("views", {}),
+        "view_types": list(_session_view_types(state)),
+        "model_provider": state.get("model_provider"),
         "view_review": current_review(state),
         "views_approved": _views_approved(state),
         "excluded_3d_views": state.get("excluded_3d_views", []),
@@ -787,7 +798,8 @@ def _remember_view_issues(state: dict) -> None:
 def _prior_generated_views(state: dict, target: str) -> list[str]:
     """Only earlier, current, non-rejected generated views may guide a new angle."""
     prior = []
-    for view in AI_GENERATED_VIEWS[:AI_GENERATED_VIEWS.index(target)]:
+    view_types = _session_view_types(state)
+    for view in view_types[:view_types.index(target)]:
         item = state.get("views", {}).get(view, {})
         if (item.get("generated") and item.get("url")
                 and item.get("prompt_revision") == state.get("prompt_revision")
@@ -2720,14 +2732,18 @@ def new_session(
     image: UploadFile = File(...),
     prompt: str = Form("", max_length=4000),
     view_source: Literal["generated", "uploaded"] = Form("generated"),
+    model_provider: Literal["hunyuan", "meshy"] | None = Form(None),
     use_preferences: bool = Form(True),
-    initial_view: Literal["front", "left", "right", "back"] = Form("front"),
+    initial_view: str = Form("front"),
 ):
     models = _model_settings(
         IMAGE3D_VISION_MODEL, IMAGE3D_VIEW_MODEL, IMAGE3D_VIEW_QUALITY, IMAGE3D_MODEL,
     )
     models["texture_model"] = IMAGE3D_MATERIAL_MODEL
     models["texture_quality"] = IMAGE3D_MATERIAL_QUALITY
+    view_types = HUNYUAN_VIEW_TYPES if model_provider == "hunyuan" else AI_GENERATED_VIEWS
+    if initial_view not in view_types:
+        raise WorkflowError("INVALID_VIEW", f"当前模型不支持视角 {initial_view}", 422)
     normalized, image_info = normalize_image(image.file.read(), image.content_type)
     preference_prompt = _active_preference_prompt(use_preferences)
     base_prompt = prompt.strip()
@@ -2781,6 +2797,7 @@ def new_session(
         "last_error": None,
         "model_settings": models,
         "view_source": view_source,
+        "model_provider": model_provider,
         "view_mode": "faithful",
         "workflow": "image-to-3d",
         "preference_prompt": preference_prompt,
@@ -2942,8 +2959,8 @@ def upload_view(session_id: str, view: str, image: UploadFile = File(...),
         "ASSEMBLY_CONFIRMED", "FAILED",
     }:
         raise WorkflowError("INVALID_SESSION_STATE", "当前状态不能上传四视图", 409)
-    if view not in AI_GENERATED_VIEWS:
-        raise WorkflowError("INVALID_VIEW", "可上传视角为 front、left、right、back", 422)
+    if view not in _session_view_types(state):
+        raise WorkflowError("INVALID_VIEW", "该视角不属于当前 3D 模型的上传组", 422)
 
     normalized, image_info = normalize_image(image.file.read(), image.content_type)
     previous = state["views"].get(view, {})
@@ -2998,7 +3015,8 @@ def create_view_library_folder(
     views = state.get("views") or {}
     if any(view not in views or not views[view].get("url") for view in AI_GENERATED_VIEWS):
         raise WorkflowError("VIEWS_NOT_READY", "正、左、右、背四视图齐全后才能加入四视图库", 409)
-    _require_view_approval(state)
+    if not _views_current(state, AI_GENERATED_VIEWS):
+        raise WorkflowError("VIEWS_NOT_READY", "正、左、右、背四视图与当前描述和造型模式不一致", 409)
     snapshot = {
         view: {
             "url": views[view]["url"],
@@ -3197,10 +3215,11 @@ def create_views(session_id: str, data: ViewGenerationRequest, request: Request,
         raise WorkflowError("INVALID_SESSION_STATE", "当前状态不能生成多视图", 409)
     if not state.get("description_confirmed_at"):
         raise WorkflowError("DESCRIPTION_NOT_CONFIRMED", "请先确认 AI 对图片的描述", 409)
-    requested = list(dict.fromkeys(data.views))
-    if not requested or any(view not in AI_GENERATED_VIEWS for view in requested):
-        raise WorkflowError("INVALID_VIEW", "可生成视角为 front、left、right、back", 422)
-    requested = [view for view in AI_GENERATED_VIEWS if view in requested]
+    view_types = _session_view_types(state)
+    requested = list(dict.fromkeys(data.views if data.views is not None else view_types))
+    if not requested or any(view not in view_types for view in requested):
+        raise WorkflowError("INVALID_VIEW", "请只生成当前 3D 模型支持的视角", 422)
+    requested = [view for view in view_types if view in requested]
     _remember_view_issues(state)
     corrections = {
         view: "；".join(state["views"].get(view, {}).get("retry_issues", []))[:300]
@@ -3329,7 +3348,8 @@ def check_views(session_id: str, request: Request,
     state["last_error"] = None
     version = _save(state, version)
     try:
-        images = {view: fetch_bytes(state["views"][view]["url"], 20_000_000) for view in AI_GENERATED_VIEWS}
+        view_types = _session_view_types(state)
+        images = {view: fetch_bytes(state["views"][view]["url"], 20_000_000) for view in view_types}
         local_checks = local_view_checks(images)
         if local_checks["exact_duplicates"]:
             issues = {}
@@ -3338,7 +3358,7 @@ def check_views(session_id: str, request: Request,
             review = {
                 "status": "failed", "failed_views": list(issues),
                 "views": {view: {"status": "failed" if view in issues else "pending",
-                                 "issues": issues.get(view, [])} for view in AI_GENERATED_VIEWS},
+                                 "issues": issues.get(view, [])} for view in view_types},
             }
             usage = {}  # Exact duplicates need no paid visual review.
         else:
@@ -3376,7 +3396,7 @@ def view_edit_image(session_id: str, view: str, revision: int,
                     x_session_token: str | None = Header(default=None)):
     state, _ = _load(session_id, x_session_token)
     item = state.get("views", {}).get(view)
-    if view not in AI_GENERATED_VIEWS or not item:
+    if view not in _session_view_types(state) or not item:
         raise WorkflowError("INVALID_VIEW", "视图不存在", 404)
     if item.get("revision") != revision:
         raise WorkflowError("VIEW_EDIT_STALE", "视图已更新，请重新打开局部修复", 409)
@@ -3394,9 +3414,9 @@ def refine_view(session_id: str, view: str, data: ViewRefinementRequest, request
     editable_statuses = {"VIEWS_REVIEW", "VIEWS_CONFIRMED", "CONFIRMED", "FAILED"} if data.mask_data_url is not None else {"VIEWS_REVIEW"}
     if state["status"] not in editable_statuses:
         raise WorkflowError("INVALID_SESSION_STATE", "只有待确认图片可以微调", 409)
-    if (state.get("view_source") not in {"generated", "uploaded"} or view not in AI_GENERATED_VIEWS
+    if (state.get("view_source") not in {"generated", "uploaded"} or view not in _session_view_types(state)
             or view not in state.get("views", {})):
-        raise WorkflowError("INVALID_VIEW", "只能修改已存在的正、左、右或背视图", 422)
+        raise WorkflowError("INVALID_VIEW", "只能修改当前 3D 模型上传组中已存在的视图", 422)
     if uploaded and data.mask_data_url is None:
         raise WorkflowError("VIEW_MASK_REQUIRED", "自行上传的视图请使用提示词和涂抹选区进行局部修复", 422)
     if not data.prompt.strip():
@@ -3528,7 +3548,12 @@ def select_model_views(session_id: str, data: ModelViewSelection,
         raise WorkflowError("VIEWS_SELECTION_LOCKED", "当前任务正在处理或已经完成，不能更改提交视图", 409)
     if len(set(data.excluded_views)) != len(data.excluded_views):
         raise WorkflowError("INVALID_VIEW_SELECTION", "排除视图不能重复", 422)
-    excluded = [view for view in AI_GENERATED_VIEWS if view in data.excluded_views]
+    view_types = _session_view_types(state)
+    if any(view not in view_types for view in data.excluded_views):
+        raise WorkflowError("INVALID_VIEW_SELECTION", "排除视角不属于当前 3D 模型", 422)
+    if len(data.excluded_views) >= len(view_types):
+        raise WorkflowError("INVALID_VIEW_SELECTION", "至少保留一张视图参与 3D 生成", 422)
+    excluded = [view for view in view_types if view in data.excluded_views]
     if excluded == state.get("excluded_3d_views", []):
         return _response(state)
     state["excluded_3d_views"] = excluded
@@ -3546,10 +3571,19 @@ def select_model_views(session_id: str, data: ModelViewSelection,
 def generate_3d(session_id: str, data: Generate3DRequest, request: Request,
                 x_session_token: str | None = Header(default=None)):
     state, version = _load(session_id, x_session_token)
+    bound_provider = state.get("model_provider")
+    if bound_provider and data.model_provider != bound_provider:
+        raise WorkflowError(
+            "MODEL_PROVIDER_MISMATCH",
+            "当前任务的上传图片已与所选 3D 模型绑定，请新建任务后切换模型",
+            409,
+        )
     if state["status"] not in {"VIEWS_CONFIRMED", "CONFIRMED", "FAILED"} or not state.get("confirmed_snapshot"):
         raise WorkflowError("NOT_CONFIRMED", "请先确认要用于 3D 的视图", 409)
     _require_model_views(state)
     selected = _selected_model_views(state)
+    if data.model_provider == "meshy" and len(selected) > 4:
+        raise WorkflowError("TOO_MANY_MODEL_VIEWS", "Meshy 最多接收 4 张视图", 422)
     snapshot = state["confirmed_snapshot"]
     saved_views = snapshot.get("views", {})
     # Validate on the server too: cached clients cannot submit an old selection.
