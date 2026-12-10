@@ -46,7 +46,6 @@ from vercel_app.store import (
     load_color_draft,
     list_deliverables as list_deliverable_records,
     get_background_removal,
-    get_background_removals,
     list_background_removals,
     list_local_sessions,
     list_view_folders,
@@ -336,10 +335,6 @@ async def account_access(request: Request, call_next):
 class PromptUpdate(BaseModel):
     prompt: str = Field(min_length=1, max_length=8000)
     view_mode: Literal["faithful", "print_sculpture"] | None = None
-
-
-class BackgroundRemovalDownloadRequest(BaseModel):
-    ids: list[str] = Field(min_length=1, max_length=30)
 
 
 class ViewGenerationRequest(BaseModel):
@@ -4634,44 +4629,6 @@ def background_removal_file(request: Request, removal_id: str):
         headers={
             "Cache-Control": "private, no-store",
             "Content-Disposition": f"inline; filename*=UTF-8''{quote(filename)}",
-            "X-Content-Type-Options": "nosniff",
-        },
-    )
-
-
-@app.post("/api/background-removal/download")
-def download_background_removals(request: Request, data: BackgroundRemovalDownloadRequest):
-    """Download up to 30 account-owned cutouts in the requested order."""
-    unique_ids = list(dict.fromkeys(data.ids))
-    if any(not re.fullmatch(r"[a-f0-9]{32}", item_id) for item_id in unique_ids):
-        raise HTTPException(status_code=404, detail="抠图结果不存在")
-    records = get_background_removals(unique_ids, request.state.user["id"])
-    if len(records) != len(unique_ids):
-        # One missing or foreign id rejects the whole batch without revealing ownership.
-        raise HTTPException(status_code=404, detail="抠图结果不存在")
-
-    archive = io.BytesIO()
-    used_names: set[str] = set()
-    with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_DEFLATED) as output_zip:
-        for record in records:
-            stem = re.sub(
-                r"[^\w\-.]+", "-", Path(record["original_name"]).stem,
-                flags=re.UNICODE,
-            ).strip("-._")
-            base = f"{stem[:80] or 'image'}-transparent"
-            filename = f"{base}.png"
-            counter = 2
-            while filename in used_names:
-                filename = f"{base}-{counter}.png"
-                counter += 1
-            used_names.add(filename)
-            output_zip.writestr(filename, bytes(record["png_data"]))
-    return Response(
-        content=archive.getvalue(),
-        media_type="application/zip",
-        headers={
-            "Cache-Control": "private, no-store",
-            "Content-Disposition": "attachment; filename=subject-cutouts.zip",
             "X-Content-Type-Options": "nosniff",
         },
     )

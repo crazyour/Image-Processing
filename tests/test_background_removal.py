@@ -4,7 +4,6 @@ import io
 import os
 import tempfile
 import unittest
-import zipfile
 from unittest.mock import patch
 
 from fastapi.testclient import TestClient
@@ -117,21 +116,6 @@ class BackgroundRemovalTests(unittest.TestCase):
         listed = self.admin.get("/api/background-removal/items").json()["items"]
         self.assertEqual([entry["id"] for entry in listed], [item["id"]])
 
-    def test_downloads_owned_batch_in_requested_order(self):
-        first = self.upload(self.admin, "folder/01-front.png").json()
-        second = self.upload(self.admin, "folder/02-side.png").json()
-        response = self.admin.post(
-            "/api/background-removal/download",
-            json={"ids": [first["id"], second["id"]]},
-        )
-        self.assertEqual(response.status_code, 200, response.text)
-        self.assertEqual(response.headers["content-type"], "application/zip")
-        with zipfile.ZipFile(io.BytesIO(response.content)) as archive:
-            self.assertEqual(archive.namelist(), [
-                "01-front-transparent.png", "02-side-transparent.png",
-            ])
-            self.assertTrue(archive.read("01-front-transparent.png").startswith(b"\x89PNG"))
-
     def test_accounts_cannot_list_or_fetch_each_others_pngs(self):
         admin_item = self.upload(self.admin, "admin-product.png").json()
         created = self.admin.post("/api/admin/users", json={
@@ -151,11 +135,6 @@ class BackgroundRemovalTests(unittest.TestCase):
             self.assertEqual(logged_in.status_code, 200)
             self.assertEqual(member.get("/api/background-removal/items").json()["items"], [])
             self.assertEqual(member.get(admin_item["file_url"]).status_code, 404)
-            denied_batch = member.post(
-                "/api/background-removal/download", json={"ids": [admin_item["id"]]},
-            )
-            self.assertEqual(denied_batch.status_code, 404)
-
             member_item = self.upload(member, "member-product.png").json()
             member_items = member.get("/api/background-removal/items").json()["items"]
             self.assertEqual([item["id"] for item in member_items], [member_item["id"]])
@@ -173,7 +152,8 @@ class BackgroundRemovalTests(unittest.TestCase):
         with open(script, encoding="utf-8") as source:
             content = source.read()
         self.assertIn("index < selectedBackgroundFiles.length", content)
-        self.assertIn("/api/background-removal/download", content)
+        self.assertIn("buildStoredZip(files)", content)
+        self.assertIn("fetch(item.file_url", content)
         self.assertIn("批量下载 ZIP", content)
 
 

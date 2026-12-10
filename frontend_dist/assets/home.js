@@ -240,6 +240,112 @@ async function loadBackgroundHistory() {
   }
 }
 
+const ZIP_CRC_TABLE = (() => {
+  const table = new Uint32Array(256);
+  for (let index = 0; index < 256; index += 1) {
+    let value = index;
+    for (let bit = 0; bit < 8; bit += 1) {
+      value = (value & 1) ? (0xedb88320 ^ (value >>> 1)) : (value >>> 1);
+    }
+    table[index] = value >>> 0;
+  }
+  return table;
+})();
+
+function zipCrc32(bytes) {
+  let crc = 0xffffffff;
+  for (const byte of bytes) crc = ZIP_CRC_TABLE[(crc ^ byte) & 0xff] ^ (crc >>> 8);
+  return (crc ^ 0xffffffff) >>> 0;
+}
+
+function zipDosTime(date = new Date()) {
+  const year = Math.max(1980, date.getFullYear());
+  return {
+    time: (date.getHours() << 11) | (date.getMinutes() << 5) | (date.getSeconds() >> 1),
+    date: ((year - 1980) << 9) | ((date.getMonth() + 1) << 5) | date.getDate(),
+  };
+}
+
+function batchZipName(item, usedNames) {
+  const source = (item.original_name || "image").split(/[\\/]/).pop();
+  const rawStem = source.replace(/\.[^.]+$/, "");
+  const safeStem = rawStem.replace(/[<>:"/\\|?*\u0000-\u001f]+/g, "-").replace(/^[-.\s]+|[-.\s]+$/g, "");
+  const base = `${(safeStem || "image").slice(0, 80)}-transparent`;
+  let filename = `${base}.png`;
+  let counter = 2;
+  while (usedNames.has(filename)) {
+    filename = `${base}-${counter}.png`;
+    counter += 1;
+  }
+  usedNames.add(filename);
+  return filename;
+}
+
+function buildStoredZip(files) {
+  const encoder = new TextEncoder();
+  const localParts = [];
+  const centralParts = [];
+  const stamp = zipDosTime();
+  let localOffset = 0;
+  let centralSize = 0;
+
+  files.forEach(file => {
+    const name = encoder.encode(file.name);
+    const crc = zipCrc32(file.data);
+    const localHeader = new Uint8Array(30 + name.length);
+    const localView = new DataView(localHeader.buffer);
+    localView.setUint32(0, 0x04034b50, true);
+    localView.setUint16(4, 20, true);
+    localView.setUint16(6, 0x0800, true);
+    localView.setUint16(8, 0, true);
+    localView.setUint16(10, stamp.time, true);
+    localView.setUint16(12, stamp.date, true);
+    localView.setUint32(14, crc, true);
+    localView.setUint32(18, file.data.length, true);
+    localView.setUint32(22, file.data.length, true);
+    localView.setUint16(26, name.length, true);
+    localView.setUint16(28, 0, true);
+    localHeader.set(name, 30);
+    localParts.push(localHeader, file.data);
+
+    const centralHeader = new Uint8Array(46 + name.length);
+    const centralView = new DataView(centralHeader.buffer);
+    centralView.setUint32(0, 0x02014b50, true);
+    centralView.setUint16(4, 20, true);
+    centralView.setUint16(6, 20, true);
+    centralView.setUint16(8, 0x0800, true);
+    centralView.setUint16(10, 0, true);
+    centralView.setUint16(12, stamp.time, true);
+    centralView.setUint16(14, stamp.date, true);
+    centralView.setUint32(16, crc, true);
+    centralView.setUint32(20, file.data.length, true);
+    centralView.setUint32(24, file.data.length, true);
+    centralView.setUint16(28, name.length, true);
+    centralView.setUint16(30, 0, true);
+    centralView.setUint16(32, 0, true);
+    centralView.setUint16(34, 0, true);
+    centralView.setUint16(36, 0, true);
+    centralView.setUint32(38, 0, true);
+    centralView.setUint32(42, localOffset, true);
+    centralHeader.set(name, 46);
+    centralParts.push(centralHeader);
+    centralSize += centralHeader.length;
+    localOffset += localHeader.length + file.data.length;
+  });
+
+  const end = new Uint8Array(22);
+  const endView = new DataView(end.buffer);
+  endView.setUint32(0, 0x06054b50, true);
+  endView.setUint16(4, 0, true);
+  endView.setUint16(6, 0, true);
+  endView.setUint16(8, files.length, true);
+  endView.setUint16(10, files.length, true);
+  endView.setUint32(12, centralSize, true);
+  endView.setUint32(16, localOffset, true);
+  endView.setUint16(20, 0, true);
+  return new Blob([...localParts, ...centralParts, end], {type: "application/zip"});
+}
+
 backgroundFile?.addEventListener("change", () => chooseBackgroundFiles(backgroundFile.files));
 backgroundFolder?.addEventListener("change", () => chooseBackgroundFiles(backgroundFolder.files));
 ["dragenter", "dragover"].forEach(type => backgroundDropzone?.addEventListener(type, event => {
@@ -327,22 +433,33 @@ backgroundDownload?.addEventListener("click", async event => {
   backgroundDownload.classList.add("is-busy");
   backgroundDownload.textContent = "正在打包…";
   try {
-    const response = await fetch("/api/background-removal/download", {
-      method: "POST",
-      credentials: "same-origin",
-      headers: {"Content-Type": "application/json"},
-      body: JSON.stringify({ids: completedBackgroundItems.map(item => item.id)}),
-    });
-    if (!response.ok) {
-      const data = await response.json().catch(() => ({}));
-      throw new Error(data.message || "批量下载未完成");
+    const files = [];
+    const usedNames = new Set();
+    for (let index = 0; index < completedBackgroundItems.length; index += 1) {
+      const item = completedBackgroundItems[index];
+      backgroundDownload.textContent = `正在打包 ${index + 1} / ${completedBackgroundItems.length}`;
+      setBackgroundStatus(
+        `正在读取第 ${index + 1} 张抠图结果并在浏览器中打包…`,
+        "working",
+      );
+      const response = await fetch(item.file_url, {
+        credentials: "same-origin",
+        cache: "no-store",
+      });
+      if (!response.ok) throw new Error(`第 ${index + 1} 张结果读取失败，请重新登录后再试`);
+      files.push({
+        name: batchZipName(item, usedNames),
+        data: new Uint8Array(await response.arrayBuffer()),
+      });
     }
-    const url = URL.createObjectURL(await response.blob());
+    const url = URL.createObjectURL(buildStoredZip(files));
     const anchor = document.createElement("a");
     anchor.href = url;
     anchor.download = "subject-cutouts.zip";
+    document.body.append(anchor);
     anchor.click();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    anchor.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 30000);
     setBackgroundStatus(`已打包下载 ${completedBackgroundItems.length} 张透明 PNG。`, "success");
   } catch (error) {
     setBackgroundStatus(error.message, "error");
