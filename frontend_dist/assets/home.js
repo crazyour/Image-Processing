@@ -141,6 +141,50 @@ function previewBackgroundSource(file) {
   backgroundSourcePreview.previousElementSibling?.classList.add("hidden");
 }
 
+function canvasBlob(canvas, type, quality) {
+  return new Promise(resolve => canvas.toBlob(resolve, type, quality));
+}
+
+async function prepareBackgroundUpload(file) {
+  if (file.size <= 3_800_000) return file;
+  let bitmap;
+  try {
+    bitmap = await createImageBitmap(file, {imageOrientation: "from-image"});
+  } catch (_) {
+    try {
+      bitmap = await createImageBitmap(file);
+    } catch (error) {
+      throw new Error(`“${backgroundFileName(file)}”无法在浏览器中读取，请转换为 PNG、JPEG 或 WebP 后重试`);
+    }
+  }
+
+  let scale = Math.min(1, 2048 / Math.max(bitmap.width, bitmap.height));
+  let quality = 0.9;
+  try {
+    for (let attempt = 0; attempt < 8; attempt += 1) {
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.max(32, Math.round(bitmap.width * scale));
+      canvas.height = Math.max(32, Math.round(bitmap.height * scale));
+      const context = canvas.getContext("2d", {alpha: true});
+      context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+      let blob = await canvasBlob(canvas, "image/webp", quality);
+      if (!blob) blob = await canvasBlob(canvas, "image/jpeg", quality);
+      canvas.width = 1;
+      canvas.height = 1;
+      if (blob && blob.size <= 3_800_000) return blob;
+      if (quality > 0.58) {
+        quality -= 0.1;
+      } else {
+        scale *= 0.82;
+        quality = 0.82;
+      }
+    }
+  } finally {
+    bitmap.close?.();
+  }
+  throw new Error(`“${backgroundFileName(file)}”自动优化失败，请换一张图片重试`);
+}
+
 function chooseBackgroundFiles(fileList) {
   if (backgroundBatchRunning) return;
   const candidates = Array.from(fileList || []).filter(isSupportedBackgroundFile);
@@ -154,13 +198,6 @@ function chooseBackgroundFiles(fileList) {
     selectedBackgroundFiles = [];
     backgroundProcess.disabled = true;
     setBackgroundStatus(`一次最多处理 30 张图片，当前选择了 ${candidates.length} 张。`, "error");
-    return;
-  }
-  const oversized = candidates.find(file => file.size > 4_000_000);
-  if (oversized) {
-    selectedBackgroundFiles = [];
-    backgroundProcess.disabled = true;
-    setBackgroundStatus(`“${backgroundFileName(oversized)}”超过 4 MB，请压缩后重试。`, "error");
     return;
   }
   selectedBackgroundFiles = candidates.sort((left, right) => (
@@ -381,8 +418,17 @@ backgroundProcess?.addEventListener("click", async () => {
         "working",
       );
       const form = new FormData();
-      form.append("file", file);
       try {
+        if (file.size > 3_800_000) {
+          updateBackgroundQueue(index, "working", "优化大图");
+          setBackgroundStatus(
+            `正在自动优化第 ${index + 1} 张大图：${backgroundFileName(file)}`,
+            "working",
+          );
+        }
+        const uploadFile = await prepareBackgroundUpload(file);
+        form.append("file", uploadFile, file.name);
+        updateBackgroundQueue(index, "working", "AI 抠图");
         const item = await api("/api/background-removal", {method: "POST", body: form});
         completedBackgroundItems.push(item);
         updateBackgroundQueue(index, "done", "完成");

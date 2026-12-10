@@ -162,6 +162,9 @@ class BackgroundRemovalTests(unittest.TestCase):
         with open(script, encoding="utf-8") as source:
             content = source.read()
         self.assertIn("index < selectedBackgroundFiles.length", content)
+        self.assertIn("prepareBackgroundUpload(file)", content)
+        self.assertIn('createImageBitmap(file', content)
+        self.assertNotIn("超过 4 MB，请压缩后重试", content)
         self.assertIn("buildStoredZip(files)", content)
         self.assertIn("fetch(item.file_url", content)
         self.assertIn("批量下载 ZIP", content)
