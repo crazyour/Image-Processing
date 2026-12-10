@@ -686,6 +686,25 @@ def get_background_removal(removal_id: str, uploader_id: str) -> dict[str, Any] 
     return dict(row) if row else None
 
 
+def get_background_removals(removal_ids: list[str], uploader_id: str) -> list[dict[str, Any]]:
+    """Load an ordered batch only when every PNG belongs to the signed-in account."""
+    unique_ids = list(dict.fromkeys(removal_ids))
+    if not unique_ids:
+        return []
+    with (_connect_postgres() if database_url() else _connect_sqlite()) as connection:
+        placeholder = "%s" if database_url() else "?"
+        id_placeholders = ", ".join([placeholder] * len(unique_ids))
+        rows = connection.execute(
+            f"""SELECT id, original_name, png_data, size_bytes, width, height,
+                       uploader_id, uploader_name, uploader_username, created_at
+                  FROM background_removals
+                 WHERE uploader_id = {placeholder} AND id IN ({id_placeholders})""",
+            (uploader_id, *unique_ids),
+        ).fetchall()
+    by_id = {row["id"]: dict(row) for row in rows}
+    return [by_id[item_id] for item_id in unique_ids if item_id in by_id]
+
+
 def rotate_local_session_token(session_id: str, token: str) -> dict[str, Any]:
     """Issue a fresh task token when the local owner reopens a library item."""
     if not local_library_available():

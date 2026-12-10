@@ -95,19 +95,36 @@ a { -webkit-tap-highlight-color: transparent; }
 .background-removal-heading { display: flex; align-items: end; justify-content: space-between; gap: 24px; margin-bottom: 21px; }
 .background-removal-heading h2 { margin: 0; font-size: clamp(28px, 3.4vw, 38px); letter-spacing: -.04em; }
 .background-removal-heading p { max-width: 590px; margin: 10px 0 0; color: var(--muted); font-size: 13px; line-height: 1.65; }
+.module-notes { display: flex; align-items: center; justify-content: flex-end; gap: 8px; flex-wrap: wrap; }
 .privacy-note { display: inline-flex; align-items: center; gap: 7px; padding: 8px 11px; border: 1px solid rgba(47, 107, 87, .13); border-radius: 999px; background: rgba(255,255,255,.68); color: #426c5c; font-size: 11px; font-weight: 700; white-space: nowrap; }
 .privacy-note svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.paid-note { border-color: rgba(150,104,39,.15); background: rgba(247,237,218,.76); color: #765c32; }
 .background-removal-card { display: grid; grid-template-columns: minmax(250px, .72fr) minmax(0, 1.55fr); gap: 12px; padding: 12px; border: 1px solid rgba(35, 58, 47, .1); border-radius: 26px; background: rgba(255,255,255,.67); box-shadow: 0 18px 46px rgba(33,57,46,.07); }
 .background-removal-input { display: flex; min-width: 0; flex-direction: column; padding: 10px; }
 .background-dropzone { display: grid; min-height: 235px; place-items: center; align-content: center; gap: 8px; padding: 24px; border: 1.5px dashed rgba(47,107,87,.27); border-radius: 19px; background: #eef3ef; text-align: center; cursor: pointer; transition: border-color .18s ease, background-color .18s ease; }
 .background-dropzone:hover, .background-dropzone.is-dragging { border-color: #2f6b57; background: #e5eee8; }
+.background-dropzone.is-processing { opacity: .62; cursor: wait; }
 .background-dropzone:focus-within { outline: 3px solid rgba(47,107,87,.2); outline-offset: 2px; }
 .background-dropzone input { position: absolute; width: 1px; height: 1px; overflow: hidden; opacity: 0; }
 .background-upload-icon { display: grid; width: 50px; height: 50px; margin-bottom: 5px; place-items: center; border-radius: 16px; background: #fff; color: #2f6b57; box-shadow: 0 8px 18px rgba(33,57,46,.08); }
 .background-upload-icon svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .background-dropzone strong { font-size: 15px; }
 .background-dropzone > span:last-child { color: var(--muted); font-size: 11px; }
+.background-folder-button { display: grid; min-height: 39px; margin-top: 9px; place-items: center; border: 1px solid rgba(47,107,87,.16); border-radius: 11px; background: rgba(255,255,255,.75); color: #315f4e; font-size: 11px; font-weight: 750; cursor: pointer; }
+.background-folder-button:hover { border-color: rgba(47,107,87,.3); background: #fff; }
+.background-folder-button:focus-within { outline: 3px solid rgba(47,107,87,.2); outline-offset: 2px; }
+.background-folder-button input { position: absolute; width: 1px; height: 1px; overflow: hidden; opacity: 0; }
+.background-folder-button:has(input:disabled) { opacity: .55; cursor: wait; }
 .background-file-meta { margin: 12px 1px 0; overflow: hidden; color: #4f665b; font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
+.background-batch-queue { margin-top: 10px; padding: 10px; border: 1px solid rgba(35,58,47,.09); border-radius: 12px; background: rgba(255,255,255,.72); }
+.background-batch-queue > div { display: flex; align-items: center; justify-content: space-between; gap: 10px; color: #4f665b; font-size: 10px; }
+.background-batch-queue ol { max-height: 150px; margin: 8px 0 0; padding: 0; overflow: auto; list-style: none; }
+.background-batch-queue li { display: grid; grid-template-columns: 22px minmax(0, 1fr) auto; gap: 7px; padding: 6px 2px; border-top: 1px solid rgba(35,58,47,.07); color: var(--muted); font-size: 10px; }
+.background-batch-queue li span:nth-child(2) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.background-batch-queue li b { color: #7d8b84; font-weight: 700; }
+.background-batch-queue li[data-state="working"] b { color: #9a6f31; }
+.background-batch-queue li[data-state="done"] b { color: #2f6b57; }
+.background-batch-queue li[data-state="error"] b { color: #a2483e; }
 .background-process { min-height: 45px; margin-top: 12px; border: 0; border-radius: 13px; background: #2f6b57; color: #fff; font: 750 13px/1 inherit; cursor: pointer; box-shadow: 0 8px 18px rgba(47,107,87,.18); }
 .background-process:hover:not(:disabled) { background: #285d4b; }
 .background-process:focus-visible, .background-download:focus-visible, .background-history-details a:focus-visible { outline: 3px solid rgba(47,107,87,.24); outline-offset: 2px; }
@@ -125,6 +142,7 @@ a { -webkit-tap-highlight-color: transparent; }
 .preview-empty { padding: 20px; color: #98a39d; font-size: 11px; text-align: center; }
 .background-download { align-self: flex-end; margin: 9px 3px 0; color: #2f6b57; font-size: 11px; font-weight: 800; text-decoration: none; }
 .background-download:hover { text-decoration: underline; }
+.background-download.is-busy { opacity: .58; pointer-events: none; }
 .background-history { margin-top: 18px; padding: 20px; border: 1px solid rgba(35,58,47,.09); border-radius: 21px; background: rgba(255,255,255,.52); }
 .background-history-head { display: flex; align-items: center; justify-content: space-between; gap: 18px; margin-bottom: 14px; }
 .background-history-head h3 { margin: 0; font-size: 16px; letter-spacing: -.015em; }
@@ -176,6 +194,7 @@ footer { display: flex; justify-content: space-between; margin-top: clamp(42px, 
   .tool-card { min-height: 90px; }
   .background-removal-section { margin-top: 56px; }
   .background-removal-heading { display: grid; gap: 12px; }
+  .module-notes { justify-content: flex-start; }
   .privacy-note { width: fit-content; }
   .background-removal-card { padding: 8px; border-radius: 20px; }
   .background-removal-input { padding: 6px; }

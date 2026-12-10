@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#f4f6f2">
   <meta name="description" content="灵界工艺设计工具入口">
   <link rel="icon" type="image/svg+xml" href="/branding/favicon.svg">
-  <link rel="stylesheet" href="/assets/home.css?v=20261210-2">
+  <link rel="stylesheet" href="/assets/home.css?v=20261210-3">
   <title>灵界 · 选择功能</title>
 </head>
 <body>
@@ -80,34 +80,45 @@
         <a class="tool-card tone-dxf" href="/tools/dxf" data-features="dxf_studio"><span class="tool-symbol">⌗</span><span><strong>图片转 DXF</strong><small>上传图片，设置尺寸并生成 DXF</small></span><b>↗</b></a>
         <a class="tool-card tone-files" href="/tools/files" data-features="file_center"><span class="tool-symbol">▤</span><span><strong>文件中心</strong><small>查找作品、原稿和历史文件</small></span><b>↗</b></a>
         <a class="tool-card tone-delivery" href="/tools/delivery" data-features="delivery_center"><span class="tool-symbol">□</span><span><strong>交付中心</strong><small>整理产品文件包与交付清单</small></span><b>↗</b></a>
-        <a class="tool-card tone-transparent" href="#background-removal"><span class="tool-symbol">◩</span><span><strong>白底转透明 PNG</strong><small>去除白色背景，保存透明 PNG</small></span><b>↓</b></a>
+        <a class="tool-card tone-transparent" href="#background-removal"><span class="tool-symbol">◩</span><span><strong>主体抠图</strong><small>批量识别主体，导出透明 PNG</small></span><b>↓</b></a>
       </div>
     </section>
 
     <section id="background-removal" class="background-removal-section" aria-labelledby="background-removal-title">
       <div class="background-removal-heading">
         <div>
-          <h2 id="background-removal-title">白底转透明 PNG</h2>
-          <p>上传主体四周为白色的图片，自动去掉背景并保存到你的个人记录。</p>
+          <h2 id="background-removal-title">主体抠图</h2>
+          <p>上传任意背景的图片，一次最多 30 张，AI 按顺序识别主体并生成透明 PNG。</p>
         </div>
-        <span class="privacy-note">
-          <svg aria-hidden="true" viewBox="0 0 24 24"><rect x="5" y="10" width="14" height="10" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg>
-          仅自己可见
-        </span>
+        <div class="module-notes">
+          <span class="privacy-note paid-note">AI 处理按实际调用计费</span>
+          <span class="privacy-note">
+            <svg aria-hidden="true" viewBox="0 0 24 24"><rect x="5" y="10" width="14" height="10" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg>
+            仅自己可见
+          </span>
+        </div>
       </div>
 
       <div class="background-removal-card">
         <div class="background-removal-input">
           <label id="background-dropzone" class="background-dropzone" for="background-file">
-            <input id="background-file" type="file" accept="image/png,image/jpeg,image/webp">
+            <input id="background-file" type="file" accept="image/png,image/jpeg,image/webp" multiple>
             <span class="background-upload-icon" aria-hidden="true">
               <svg viewBox="0 0 24 24"><path d="M12 16V4m0 0L7.5 8.5M12 4l4.5 4.5"/><path d="M5 13v5a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-5"/></svg>
             </span>
-            <strong>选择或拖入白底图片</strong>
-            <span>PNG、JPEG、WebP，最大 4 MB</span>
+            <strong>选择或拖入需要抠图的图片</strong>
+            <span>可多选，最多 30 张；每张最大 4 MB</span>
+          </label>
+          <label class="background-folder-button" for="background-folder">
+            <input id="background-folder" type="file" accept="image/png,image/jpeg,image/webp" webkitdirectory directory multiple>
+            选择整个文件夹
           </label>
           <div id="background-file-meta" class="background-file-meta hidden"></div>
-          <button id="background-process" class="background-process" type="button" disabled>生成透明 PNG</button>
+          <div id="background-batch-queue" class="background-batch-queue hidden">
+            <div><strong>处理队列</strong><span id="background-batch-progress">0 / 0</span></div>
+            <ol id="background-batch-list"></ol>
+          </div>
+          <button id="background-process" class="background-process" type="button" disabled>开始抠图</button>
           <p id="background-status" class="background-status" role="status" aria-live="polite"></p>
         </div>
 
@@ -116,14 +127,14 @@
             <figcaption>上传原图</figcaption>
             <div class="background-preview-canvas">
               <span class="preview-empty">等待上传</span>
-              <img id="background-source-preview" class="hidden" alt="上传的白底原图预览">
+              <img id="background-source-preview" class="hidden" alt="待抠图的原图预览">
             </div>
           </figure>
           <figure class="background-preview result-preview">
-            <figcaption>透明结果</figcaption>
+            <figcaption>抠图结果</figcaption>
             <div class="background-preview-canvas checkerboard">
               <span id="background-result-empty" class="preview-empty">处理后在这里查看</span>
-              <img id="background-result-preview" class="hidden" alt="去除背景后的透明 PNG 预览">
+              <img id="background-result-preview" class="hidden" alt="主体抠图后的透明 PNG 预览">
             </div>
             <a id="background-download" class="background-download hidden" href="#" download>下载 PNG</a>
           </figure>
@@ -132,7 +143,7 @@
 
       <div class="background-history">
         <div class="background-history-head">
-          <h3>我的透明 PNG</h3>
+          <h3>我的抠图 PNG</h3>
           <span>最多显示最近 30 张</span>
         </div>
         <div id="background-history-grid" class="background-history-grid" aria-live="polite">
@@ -167,6 +178,6 @@
   </dialog>
 
   <script src="/assets/reset-on-refresh.js?v=20261119-1"></script>
-  <script type="module" src="/assets/home.js?v=20261210-1"></script>
+  <script type="module" src="/assets/home.js?v=20261210-2"></script>
 </body>
 </html>

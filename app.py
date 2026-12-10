@@ -46,6 +46,7 @@ from vercel_app.store import (
     load_color_draft,
     list_deliverables as list_deliverable_records,
     get_background_removal,
+    get_background_removals,
     list_background_removals,
     list_local_sessions,
     list_view_folders,
@@ -68,7 +69,7 @@ from vercel_app.store import (
 from vercel_app.background_removal import (
     BackgroundRemovalError,
     MAX_UPLOAD_BYTES as MAX_BACKGROUND_REMOVAL_UPLOAD_BYTES,
-    remove_white_background,
+    remove_subject_background,
 )
 from vercel_app.auth import (
     FEATURES,
@@ -206,6 +207,8 @@ IMAGE3D_MATERIAL_MODEL = "gpt-image-2.5-flare"
 IMAGE3D_MATERIAL_QUALITY = "medium"
 IMAGE3D_MODEL = "hy-3d-3.1"
 MESHY_IMAGE3D_MODEL = "meshy-7.1"
+SUBJECT_CUTOUT_MODEL = os.getenv("BACKGROUND_REMOVAL_MODEL", "gpt-image-2.5-flare").strip() or "gpt-image-2.5-flare"
+SUBJECT_CUTOUT_QUALITY = os.getenv("BACKGROUND_REMOVAL_QUALITY", "medium").strip() or "medium"
 MAX_DELIVERABLE_UPLOAD_BYTES = 4_000_000
 MAX_PHOTOGRAPHY_UPLOAD_BYTES = 200_000_000
 MAX_PHOTOGRAPHY_CHUNK_BYTES = 3_500_000
@@ -333,6 +336,10 @@ async def account_access(request: Request, call_next):
 class PromptUpdate(BaseModel):
     prompt: str = Field(min_length=1, max_length=8000)
     view_mode: Literal["faithful", "print_sculpture"] | None = None
+
+
+class BackgroundRemovalDownloadRequest(BaseModel):
+    ids: list[str] = Field(min_length=1, max_length=30)
 
 
 class ViewGenerationRequest(BaseModel):
@@ -4571,14 +4578,23 @@ def _background_removal_item(record: dict) -> dict:
 
 @app.post("/api/background-removal", status_code=201)
 async def create_background_removal(request: Request, file: UploadFile = File(...)):
-    """Remove a white background and persist the account-private PNG in the database."""
+    """Extract the main subject and persist the account-private PNG in the database."""
     data = await file.read(MAX_BACKGROUND_REMOVAL_UPLOAD_BYTES + 1)
     await file.close()
-    png_data, metadata = remove_white_background(data, file.content_type)
+    user = request.state.user
+
+    def provider_call():
+        png_data, metadata, usage = remove_subject_background(
+            data, file.content_type, SUBJECT_CUTOUT_MODEL, SUBJECT_CUTOUT_QUALITY,
+        )
+        return (png_data, metadata), usage
+
+    (png_data, metadata), _ = _metered_provider_call(
+        user, "subject_cutout", SUBJECT_CUTOUT_MODEL, "remove_background", provider_call,
+    )
 
     original_name = Path(file.filename or "image").name.strip() or "image"
     removal_id = uuid.uuid4().hex
-    uploader = request.state.user
     record = save_background_removal({
         "id": removal_id,
         "original_name": original_name,
@@ -4586,9 +4602,9 @@ async def create_background_removal(request: Request, file: UploadFile = File(..
         "size_bytes": len(png_data),
         "width": metadata["width"],
         "height": metadata["height"],
-        "uploader_id": uploader["id"],
-        "uploader_name": uploader["name"],
-        "uploader_username": uploader["username"],
+        "uploader_id": user["id"],
+        "uploader_name": user["name"],
+        "uploader_username": user["username"],
         "created_at": time.time(),
     })
     return _background_removal_item(record)
@@ -4618,6 +4634,44 @@ def background_removal_file(request: Request, removal_id: str):
         headers={
             "Cache-Control": "private, no-store",
             "Content-Disposition": f"inline; filename*=UTF-8''{quote(filename)}",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
+
+
+@app.post("/api/background-removal/download")
+def download_background_removals(request: Request, data: BackgroundRemovalDownloadRequest):
+    """Download up to 30 account-owned cutouts in the requested order."""
+    unique_ids = list(dict.fromkeys(data.ids))
+    if any(not re.fullmatch(r"[a-f0-9]{32}", item_id) for item_id in unique_ids):
+        raise HTTPException(status_code=404, detail="抠图结果不存在")
+    records = get_background_removals(unique_ids, request.state.user["id"])
+    if len(records) != len(unique_ids):
+        # One missing or foreign id rejects the whole batch without revealing ownership.
+        raise HTTPException(status_code=404, detail="抠图结果不存在")
+
+    archive = io.BytesIO()
+    used_names: set[str] = set()
+    with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_DEFLATED) as output_zip:
+        for record in records:
+            stem = re.sub(
+                r"[^\w\-.]+", "-", Path(record["original_name"]).stem,
+                flags=re.UNICODE,
+            ).strip("-._")
+            base = f"{stem[:80] or 'image'}-transparent"
+            filename = f"{base}.png"
+            counter = 2
+            while filename in used_names:
+                filename = f"{base}-{counter}.png"
+                counter += 1
+            used_names.add(filename)
+            output_zip.writestr(filename, bytes(record["png_data"]))
+    return Response(
+        content=archive.getvalue(),
+        media_type="application/zip",
+        headers={
+            "Cache-Control": "private, no-store",
+            "Content-Disposition": "attachment; filename=subject-cutouts.zip",
             "X-Content-Type-Options": "nosniff",
         },
     )

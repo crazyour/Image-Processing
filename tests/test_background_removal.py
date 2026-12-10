@@ -4,11 +4,14 @@ import io
 import os
 import tempfile
 import unittest
+import zipfile
+from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 from PIL import Image, ImageDraw
 
 import app as app_module
+from vercel_app.background_removal import remove_subject_background
 
 
 DATABASE_ENVIRONMENT = (
@@ -16,10 +19,21 @@ DATABASE_ENVIRONMENT = (
 )
 
 
-def white_product_image() -> bytes:
-    image = Image.new("RGB", (160, 120), "white")
+def product_image_with_background() -> bytes:
+    image = Image.new("RGB", (160, 120), (56, 87, 142))
     draw = ImageDraw.Draw(image)
+    draw.ellipse((4, 4, 78, 82), fill=(224, 142, 87))
+    draw.rectangle((108, 8, 158, 68), fill=(109, 74, 128))
     draw.rounded_rectangle((38, 25, 122, 102), radius=12, fill=(38, 112, 82))
+    output = io.BytesIO()
+    image.save(output, "PNG")
+    return output.getvalue()
+
+
+def transparent_product_image() -> bytes:
+    image = Image.new("RGBA", (160, 120), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(image)
+    draw.rounded_rectangle((38, 25, 122, 102), radius=12, fill=(38, 112, 82, 255))
     output = io.BytesIO()
     image.save(output, "PNG")
     return output.getvalue()
@@ -46,8 +60,16 @@ class BackgroundRemovalTests(unittest.TestCase):
             "username": "cutout-admin", "password": "cutout-password",
         })
         self.assertEqual(response.status_code, 200)
+        self.provider_patch = patch("app.remove_subject_background")
+        self.provider = self.provider_patch.start()
+        self.provider.return_value = (
+            transparent_product_image(),
+            {"width": 160, "height": 120, "transparent_share": 0.65, "engine": "ai-subject-cutout-v1"},
+            {"input_tokens": 120, "output_tokens": 80, "total_tokens": 200},
+        )
 
     def tearDown(self):
+        self.provider_patch.stop()
         self.admin.close()
         for name, value in self.saved_environment.items():
             if value is None:
@@ -59,13 +81,18 @@ class BackgroundRemovalTests(unittest.TestCase):
     def upload(self, client: TestClient, name: str = "product.png"):
         return client.post(
             "/api/background-removal",
-            files={"file": (name, white_product_image(), "image/png")},
+            files={"file": (name, product_image_with_background(), "image/png")},
         )
 
-    def test_home_contains_white_background_module(self):
+    def test_home_contains_subject_cutout_module(self):
         page = self.admin.get("/")
         self.assertEqual(page.status_code, 200)
-        self.assertIn("白底转透明 PNG", page.text)
+        self.assertIn("主体抠图", page.text)
+        self.assertIn("上传任意背景的图片", page.text)
+        self.assertIn("AI 处理按实际调用计费", page.text)
+        self.assertIn('id="background-file" type="file" accept="image/png,image/jpeg,image/webp" multiple', page.text)
+        self.assertIn('id="background-folder"', page.text)
+        self.assertIn("webkitdirectory", page.text)
         self.assertIn('class="tool-card tone-transparent" href="#background-removal"', page.text)
         self.assertIn('id="background-removal"', page.text)
         self.assertIn('id="background-file"', page.text)
@@ -74,6 +101,7 @@ class BackgroundRemovalTests(unittest.TestCase):
     def test_creates_database_backed_png_with_transparency(self):
         response = self.upload(self.admin)
         self.assertEqual(response.status_code, 201, response.text)
+        self.provider.assert_called_once()
         item = response.json()
         self.assertTrue(item["file_url"].endswith("/file"))
 
@@ -88,6 +116,21 @@ class BackgroundRemovalTests(unittest.TestCase):
 
         listed = self.admin.get("/api/background-removal/items").json()["items"]
         self.assertEqual([entry["id"] for entry in listed], [item["id"]])
+
+    def test_downloads_owned_batch_in_requested_order(self):
+        first = self.upload(self.admin, "folder/01-front.png").json()
+        second = self.upload(self.admin, "folder/02-side.png").json()
+        response = self.admin.post(
+            "/api/background-removal/download",
+            json={"ids": [first["id"], second["id"]]},
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.headers["content-type"], "application/zip")
+        with zipfile.ZipFile(io.BytesIO(response.content)) as archive:
+            self.assertEqual(archive.namelist(), [
+                "01-front-transparent.png", "02-side-transparent.png",
+            ])
+            self.assertTrue(archive.read("01-front-transparent.png").startswith(b"\x89PNG"))
 
     def test_accounts_cannot_list_or_fetch_each_others_pngs(self):
         admin_item = self.upload(self.admin, "admin-product.png").json()
@@ -108,6 +151,10 @@ class BackgroundRemovalTests(unittest.TestCase):
             self.assertEqual(logged_in.status_code, 200)
             self.assertEqual(member.get("/api/background-removal/items").json()["items"], [])
             self.assertEqual(member.get(admin_item["file_url"]).status_code, 404)
+            denied_batch = member.post(
+                "/api/background-removal/download", json={"ids": [admin_item["id"]]},
+            )
+            self.assertEqual(denied_batch.status_code, 404)
 
             member_item = self.upload(member, "member-product.png").json()
             member_items = member.get("/api/background-removal/items").json()["items"]
@@ -118,6 +165,36 @@ class BackgroundRemovalTests(unittest.TestCase):
 
         admin_items = self.admin.get("/api/background-removal/items").json()["items"]
         self.assertEqual([item["id"] for item in admin_items], [admin_item["id"]])
+
+    def test_home_script_processes_batch_sequentially_and_downloads_zip(self):
+        script = (
+            os.path.join(os.path.dirname(__file__), "..", "frontend_dist", "assets", "home.js")
+        )
+        with open(script, encoding="utf-8") as source:
+            content = source.read()
+        self.assertIn("index < selectedBackgroundFiles.length", content)
+        self.assertIn("/api/background-removal/download", content)
+        self.assertIn("批量下载 ZIP", content)
+
+
+class SubjectCutoutProcessorTests(unittest.TestCase):
+    @patch("vercel_app.background_removal.generate_view")
+    def test_requests_transparent_ai_edit_for_non_white_scene(self, generate_view_mock):
+        generate_view_mock.return_value = (
+            transparent_product_image(),
+            {"input_tokens": 10, "output_tokens": 20, "total_tokens": 30},
+        )
+        png, metadata, usage = remove_subject_background(
+            product_image_with_background(), "image/png", "gpt-image-test", "medium",
+        )
+
+        self.assertTrue(png.startswith(b"\x89PNG"))
+        self.assertEqual(metadata["engine"], "ai-subject-cutout-v1")
+        self.assertEqual(usage["total_tokens"], 30)
+        args, kwargs = generate_view_mock.call_args
+        self.assertIn("最主要、最完整的前景主体", args[1])
+        self.assertEqual(kwargs["background"], "transparent")
+        self.assertEqual(kwargs["size"], "1536x1024")
 
 
 if __name__ == "__main__":

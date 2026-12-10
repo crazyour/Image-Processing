@@ -8,8 +8,12 @@ const passwordDialog = document.querySelector("#password-dialog");
 const passwordForm = document.querySelector("#password-form");
 const passwordMessage = document.querySelector("#password-message");
 const backgroundFile = document.querySelector("#background-file");
+const backgroundFolder = document.querySelector("#background-folder");
 const backgroundDropzone = document.querySelector("#background-dropzone");
 const backgroundFileMeta = document.querySelector("#background-file-meta");
+const backgroundBatchQueue = document.querySelector("#background-batch-queue");
+const backgroundBatchProgress = document.querySelector("#background-batch-progress");
+const backgroundBatchList = document.querySelector("#background-batch-list");
 const backgroundProcess = document.querySelector("#background-process");
 const backgroundStatus = document.querySelector("#background-status");
 const backgroundSourcePreview = document.querySelector("#background-source-preview");
@@ -17,8 +21,10 @@ const backgroundResultPreview = document.querySelector("#background-result-previ
 const backgroundResultEmpty = document.querySelector("#background-result-empty");
 const backgroundDownload = document.querySelector("#background-download");
 const backgroundHistoryGrid = document.querySelector("#background-history-grid");
-let selectedBackgroundFile = null;
+let selectedBackgroundFiles = [];
+let completedBackgroundItems = [];
 let backgroundSourceUrl = "";
+let backgroundBatchRunning = false;
 
 async function api(path, options = {}) {
   const response = await fetch(path, {credentials: "same-origin", ...options});
@@ -90,38 +96,99 @@ function setBackgroundStatus(message, state = "") {
   backgroundStatus.dataset.state = state;
 }
 
-function chooseBackgroundFile(file) {
-  if (!file) return;
+function isSupportedBackgroundFile(file) {
   const extension = file.name.split(".").pop()?.toLowerCase();
-  const supported = ["image/png", "image/jpeg", "image/webp"].includes(file.type)
+  return ["image/png", "image/jpeg", "image/webp"].includes(file.type)
     || (!file.type && ["png", "jpg", "jpeg", "webp"].includes(extension));
-  if (!supported) {
-    selectedBackgroundFile = null;
-    backgroundProcess.disabled = true;
-    setBackgroundStatus("仅支持 PNG、JPEG 或 WebP 图片。", "error");
-    return;
-  }
-  if (file.size > 4_000_000) {
-    selectedBackgroundFile = null;
-    backgroundProcess.disabled = true;
-    setBackgroundStatus("图片不能超过 4 MB。", "error");
-    return;
-  }
-  selectedBackgroundFile = file;
+}
+
+function backgroundFileName(file) {
+  return file.webkitRelativePath || file.name;
+}
+
+function renderBackgroundQueue() {
+  backgroundBatchList.replaceChildren();
+  selectedBackgroundFiles.forEach((file, index) => {
+    const row = document.createElement("li");
+    row.dataset.state = "waiting";
+    const number = document.createElement("span");
+    number.textContent = String(index + 1).padStart(2, "0");
+    const name = document.createElement("span");
+    name.textContent = backgroundFileName(file);
+    name.title = backgroundFileName(file);
+    const status = document.createElement("b");
+    status.textContent = "等待";
+    row.append(number, name, status);
+    backgroundBatchList.append(row);
+  });
+  backgroundBatchProgress.textContent = `0 / ${selectedBackgroundFiles.length}`;
+  backgroundBatchQueue.classList.toggle("hidden", selectedBackgroundFiles.length < 2);
+}
+
+function updateBackgroundQueue(index, state, label) {
+  const row = backgroundBatchList.children[index];
+  if (!row) return;
+  row.dataset.state = state;
+  row.querySelector("b").textContent = label;
+  if (state === "working") row.scrollIntoView({block: "nearest"});
+}
+
+function previewBackgroundSource(file) {
   if (backgroundSourceUrl) URL.revokeObjectURL(backgroundSourceUrl);
   backgroundSourceUrl = URL.createObjectURL(file);
   backgroundSourcePreview.src = backgroundSourceUrl;
   backgroundSourcePreview.classList.remove("hidden");
   backgroundSourcePreview.previousElementSibling?.classList.add("hidden");
-  backgroundFileMeta.textContent = `${file.name} · ${fileSize(file.size)}`;
+}
+
+function chooseBackgroundFiles(fileList) {
+  if (backgroundBatchRunning) return;
+  const candidates = Array.from(fileList || []).filter(isSupportedBackgroundFile);
+  if (!candidates.length) {
+    selectedBackgroundFiles = [];
+    backgroundProcess.disabled = true;
+    setBackgroundStatus("仅支持 PNG、JPEG 或 WebP 图片。", "error");
+    return;
+  }
+  if (candidates.length > 30) {
+    selectedBackgroundFiles = [];
+    backgroundProcess.disabled = true;
+    setBackgroundStatus(`一次最多处理 30 张图片，当前选择了 ${candidates.length} 张。`, "error");
+    return;
+  }
+  const oversized = candidates.find(file => file.size > 4_000_000);
+  if (oversized) {
+    selectedBackgroundFiles = [];
+    backgroundProcess.disabled = true;
+    setBackgroundStatus(`“${backgroundFileName(oversized)}”超过 4 MB，请压缩后重试。`, "error");
+    return;
+  }
+  selectedBackgroundFiles = candidates.sort((left, right) => (
+    backgroundFileName(left).localeCompare(backgroundFileName(right), "zh-CN", {numeric: true})
+  ));
+  completedBackgroundItems = [];
+  previewBackgroundSource(selectedBackgroundFiles[0]);
+  const totalBytes = selectedBackgroundFiles.reduce((sum, file) => sum + file.size, 0);
+  backgroundFileMeta.textContent = selectedBackgroundFiles.length === 1
+    ? `${backgroundFileName(selectedBackgroundFiles[0])} · ${fileSize(totalBytes)}`
+    : `已按名称排序 ${selectedBackgroundFiles.length} 张 · 共 ${fileSize(totalBytes)}`;
   backgroundFileMeta.classList.remove("hidden");
+  renderBackgroundQueue();
   backgroundProcess.disabled = false;
-  backgroundProcess.textContent = "生成透明 PNG";
+  backgroundProcess.textContent = selectedBackgroundFiles.length === 1
+    ? "开始抠图" : `按顺序抠图 ${selectedBackgroundFiles.length} 张`;
   backgroundResultPreview.removeAttribute("src");
   backgroundResultPreview.classList.add("hidden");
+  backgroundResultEmpty.textContent = "处理后在这里查看";
   backgroundResultEmpty.classList.remove("hidden");
   backgroundDownload.classList.add("hidden");
-  setBackgroundStatus("已准备好，可以开始处理。", "ready");
+  backgroundDownload.dataset.mode = "";
+  setBackgroundStatus(
+    selectedBackgroundFiles.length === 1
+      ? "已准备好，可以开始处理。"
+      : `已准备好，将按显示顺序逐张处理 ${selectedBackgroundFiles.length} 张图片。`,
+    "ready",
+  );
 }
 
 function historyCard(item) {
@@ -173,7 +240,8 @@ async function loadBackgroundHistory() {
   }
 }
 
-backgroundFile?.addEventListener("change", () => chooseBackgroundFile(backgroundFile.files?.[0]));
+backgroundFile?.addEventListener("change", () => chooseBackgroundFiles(backgroundFile.files));
+backgroundFolder?.addEventListener("change", () => chooseBackgroundFiles(backgroundFolder.files));
 ["dragenter", "dragover"].forEach(type => backgroundDropzone?.addEventListener(type, event => {
   event.preventDefault();
   backgroundDropzone.classList.add("is-dragging");
@@ -182,29 +250,105 @@ backgroundFile?.addEventListener("change", () => chooseBackgroundFile(background
   event.preventDefault();
   backgroundDropzone.classList.remove("is-dragging");
 }));
-backgroundDropzone?.addEventListener("drop", event => chooseBackgroundFile(event.dataTransfer?.files?.[0]));
+backgroundDropzone?.addEventListener("drop", event => chooseBackgroundFiles(event.dataTransfer?.files));
 
 backgroundProcess?.addEventListener("click", async () => {
-  if (!selectedBackgroundFile) return;
+  if (!selectedBackgroundFiles.length || backgroundBatchRunning) return;
+  backgroundBatchRunning = true;
+  completedBackgroundItems = [];
   backgroundProcess.disabled = true;
-  backgroundProcess.textContent = "正在处理…";
-  setBackgroundStatus("正在识别白色背景并生成透明 PNG…", "working");
-  const form = new FormData();
-  form.append("file", selectedBackgroundFile);
+  backgroundFile.disabled = true;
+  backgroundFolder.disabled = true;
+  backgroundDropzone.classList.add("is-processing");
+  backgroundResultEmpty.textContent = "正在处理…";
+  setBackgroundStatus(`AI 正在按顺序处理 1 / ${selectedBackgroundFiles.length}…`, "working");
+  let failed = 0;
   try {
-    const item = await api("/api/background-removal", {method: "POST", body: form});
-    backgroundResultPreview.src = `${item.file_url}?v=${Date.now()}`;
-    backgroundResultPreview.classList.remove("hidden");
-    backgroundResultEmpty.classList.add("hidden");
-    backgroundDownload.href = item.file_url;
-    backgroundDownload.classList.remove("hidden");
-    setBackgroundStatus("已生成并保存到你的个人记录。", "success");
-    await loadBackgroundHistory();
+    for (let index = 0; index < selectedBackgroundFiles.length; index += 1) {
+      const file = selectedBackgroundFiles[index];
+      previewBackgroundSource(file);
+      updateBackgroundQueue(index, "working", "处理中");
+      backgroundBatchProgress.textContent = `${index} / ${selectedBackgroundFiles.length}`;
+      backgroundProcess.textContent = `正在处理 ${index + 1} / ${selectedBackgroundFiles.length}`;
+      setBackgroundStatus(
+        `正在处理第 ${index + 1} 张：${backgroundFileName(file)}`,
+        "working",
+      );
+      const form = new FormData();
+      form.append("file", file);
+      try {
+        const item = await api("/api/background-removal", {method: "POST", body: form});
+        completedBackgroundItems.push(item);
+        updateBackgroundQueue(index, "done", "完成");
+        backgroundResultPreview.src = `${item.file_url}?v=${Date.now()}`;
+        backgroundResultPreview.classList.remove("hidden");
+        backgroundResultEmpty.classList.add("hidden");
+      } catch (error) {
+        failed += 1;
+        updateBackgroundQueue(index, "error", "失败");
+      }
+      backgroundBatchProgress.textContent = `${index + 1} / ${selectedBackgroundFiles.length}`;
+    }
+    if (completedBackgroundItems.length === 1) {
+      backgroundDownload.href = completedBackgroundItems[0].file_url;
+      backgroundDownload.download = "";
+      backgroundDownload.dataset.mode = "single";
+      backgroundDownload.textContent = "下载 PNG";
+      backgroundDownload.classList.remove("hidden");
+    } else if (completedBackgroundItems.length > 1) {
+      backgroundDownload.href = "#";
+      backgroundDownload.removeAttribute("download");
+      backgroundDownload.dataset.mode = "batch";
+      backgroundDownload.textContent = `批量下载 ZIP（${completedBackgroundItems.length} 张）`;
+      backgroundDownload.classList.remove("hidden");
+    }
+    const complete = completedBackgroundItems.length;
+    setBackgroundStatus(
+      failed
+        ? `处理完成：成功 ${complete} 张，失败 ${failed} 张。成功结果已保存。`
+        : `${complete} 张图片已全部抠图并保存到个人记录。`,
+      failed ? "error" : "success",
+    );
+    if (complete) await loadBackgroundHistory();
+  } finally {
+    backgroundBatchRunning = false;
+    backgroundProcess.disabled = false;
+    backgroundFile.disabled = false;
+    backgroundFolder.disabled = false;
+    backgroundDropzone.classList.remove("is-processing");
+    backgroundProcess.textContent = selectedBackgroundFiles.length > 1 ? "重新批量抠图" : "重新抠图";
+  }
+});
+
+backgroundDownload?.addEventListener("click", async event => {
+  if (backgroundDownload.dataset.mode !== "batch") return;
+  event.preventDefault();
+  if (!completedBackgroundItems.length || backgroundDownload.classList.contains("is-busy")) return;
+  backgroundDownload.classList.add("is-busy");
+  backgroundDownload.textContent = "正在打包…";
+  try {
+    const response = await fetch("/api/background-removal/download", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({ids: completedBackgroundItems.map(item => item.id)}),
+    });
+    if (!response.ok) {
+      const data = await response.json().catch(() => ({}));
+      throw new Error(data.message || "批量下载未完成");
+    }
+    const url = URL.createObjectURL(await response.blob());
+    const anchor = document.createElement("a");
+    anchor.href = url;
+    anchor.download = "subject-cutouts.zip";
+    anchor.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    setBackgroundStatus(`已打包下载 ${completedBackgroundItems.length} 张透明 PNG。`, "success");
   } catch (error) {
     setBackgroundStatus(error.message, "error");
   } finally {
-    backgroundProcess.disabled = false;
-    backgroundProcess.textContent = "重新生成透明 PNG";
+    backgroundDownload.classList.remove("is-busy");
+    backgroundDownload.textContent = `批量下载 ZIP（${completedBackgroundItems.length} 张）`;
   }
 });
 

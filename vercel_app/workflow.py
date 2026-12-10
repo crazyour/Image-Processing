@@ -497,7 +497,8 @@ def generate_image(prompt: str, model: str, quality: str,
 
 
 def generate_view(reference_images: list[bytes], prompt: str, model: str, quality: str,
-                  size: str = "1024x1024", mask: bytes | None = None) -> tuple[bytes, dict]:
+                  size: str = "1024x1024", mask: bytes | None = None,
+                  background: str = "opaque") -> tuple[bytes, dict]:
     config = _openai_config()
     payload = {
         "model": model,
@@ -505,7 +506,7 @@ def generate_view(reference_images: list[bytes], prompt: str, model: str, qualit
         "prompt": prompt,
         "quality": quality,
         "size": size,
-        "background": "opaque",
+        "background": background,
         "output_format": "png",
         "moderation": "low",
         "n": 1,

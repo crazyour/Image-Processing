@@ -25,6 +25,7 @@ FEATURE_LABELS = {
     "text_to_image": "文生图",
     "animal_cutout": "照片转镂空剪影",
     "image_to_3d": "图生 3D",
+    "subject_cutout": "主体抠图",
 }
 
 COST_KEYS = (

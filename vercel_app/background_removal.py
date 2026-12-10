@@ -1,11 +1,11 @@
-"""Deterministic white-background removal for the homepage API."""
+"""AI subject cutout processing for the homepage API."""
 from __future__ import annotations
 
 import io
 
-import cv2
-import numpy as np
 from PIL import Image, ImageOps, UnidentifiedImageError
+
+from vercel_app.workflow import WorkflowError, generate_view
 
 
 MAX_UPLOAD_BYTES = 4_000_000
@@ -21,9 +21,9 @@ class BackgroundRemovalError(RuntimeError):
         super().__init__(message)
 
 
-def _decode_image(data: bytes, declared_type: str | None) -> Image.Image:
+def _normalize_source(data: bytes, declared_type: str | None) -> tuple[bytes, tuple[int, int]]:
     if not data:
-        raise BackgroundRemovalError("EMPTY_FILE", "请选择一张白底图片")
+        raise BackgroundRemovalError("EMPTY_FILE", "请选择一张需要抠图的图片")
     if len(data) > MAX_UPLOAD_BYTES:
         raise BackgroundRemovalError("UPLOAD_TOO_LARGE", "图片不能超过 4 MB", 413)
     if declared_type and declared_type not in SUPPORTED_TYPES:
@@ -37,75 +37,77 @@ def _decode_image(data: bytes, declared_type: str | None) -> Image.Image:
             if source.width * source.height > MAX_PIXELS:
                 raise BackgroundRemovalError("IMAGE_DIMENSIONS", "图片像素总数不能超过 2000 万")
             source.load()
-            return ImageOps.exif_transpose(source).convert("RGBA")
+            image = ImageOps.exif_transpose(source).convert("RGBA")
     except BackgroundRemovalError:
         raise
     except (UnidentifiedImageError, ValueError, OSError, Image.DecompressionBombError) as exc:
         raise BackgroundRemovalError("INVALID_IMAGE", "无法安全解码这张图片", 415) from exc
 
-
-def remove_white_background(data: bytes, declared_type: str | None) -> tuple[bytes, dict]:
-    """Turn border-connected white pixels transparent while preserving enclosed white areas."""
-    image = _decode_image(data, declared_type)
     image.thumbnail((2048, 2048), Image.Resampling.LANCZOS)
-    rgba = np.asarray(image, dtype=np.uint8).copy()
-    rgb = rgba[:, :, :3].astype(np.float32)
-    height, width = rgb.shape[:2]
-
-    border = max(1, min(height, width) // 50)
-    samples = np.concatenate((
-        rgb[:border, :, :].reshape(-1, 3),
-        rgb[-border:, :, :].reshape(-1, 3),
-        rgb[:, :border, :].reshape(-1, 3),
-        rgb[:, -border:, :].reshape(-1, 3),
-    ))
-    background = np.median(samples, axis=0)
-    if float(background.min()) < 205 or float(background.max() - background.min()) > 45:
-        raise BackgroundRemovalError(
-            "WHITE_BACKGROUND_NOT_FOUND",
-            "没有检测到白色背景，请上传主体四周为白色的图片",
-        )
-
-    distance = np.sqrt(np.mean(np.square(rgb - background), axis=2))
-    brightness = rgb.mean(axis=2)
-    candidate = ((distance <= 82) & (brightness >= 165)).astype(np.uint8)
-    label_count, labels = cv2.connectedComponents(candidate, connectivity=8)
-    if label_count <= 1:
-        raise BackgroundRemovalError("WHITE_BACKGROUND_NOT_FOUND", "没有检测到可移除的白色背景")
-
-    edge_labels = np.unique(np.concatenate((labels[0], labels[-1], labels[:, 0], labels[:, -1])))
-    edge_labels = edge_labels[edge_labels != 0]
-    background_region = np.isin(labels, edge_labels)
-
-    alpha = np.full((height, width), 255.0, dtype=np.float32)
-    # Soft coverage at anti-aliased edges prevents a hard cut and white halo.
-    alpha[background_region] = np.clip(distance[background_region] / 72.0 * 255.0, 0, 255)
-    alpha = np.minimum(alpha, rgba[:, :, 3].astype(np.float32))
-    transparent_share = float(np.count_nonzero(alpha < 245)) / float(height * width)
-    if transparent_share < 0.005:
-        raise BackgroundRemovalError(
-            "WHITE_BACKGROUND_NOT_FOUND",
-            "白色背景面积太小，未生成透明图片",
-        )
-
-    coverage = alpha[:, :, None] / 255.0
-    safe_coverage = np.maximum(coverage, 0.04)
-    unmatted = (rgb - (1.0 - coverage) * background[None, None, :]) / safe_coverage
-    unmatted = np.clip(unmatted, 0, 255)
-    unmatted[coverage[:, :, 0] <= 0.01] = 0
-
-    result = np.dstack((unmatted.astype(np.uint8), np.rint(alpha).astype(np.uint8)))
-    result_image = Image.fromarray(result)
     output = io.BytesIO()
-    result_image.save(output, "PNG", optimize=True)
-    while output.tell() > 3_800_000 and min(result_image.size) > 512:
-        next_size = tuple(max(1, round(value * 0.85)) for value in result_image.size)
-        result_image = result_image.resize(next_size, Image.Resampling.LANCZOS)
+    image.save(output, "PNG", optimize=True)
+    return output.getvalue(), image.size
+
+
+def _output_size(width: int, height: int) -> str:
+    ratio = width / max(height, 1)
+    if ratio >= 1.2:
+        return "1536x1024"
+    if ratio <= 0.84:
+        return "1024x1536"
+    return "1024x1024"
+
+
+def _validate_cutout(data: bytes) -> tuple[bytes, dict]:
+    try:
+        with Image.open(io.BytesIO(data)) as source:
+            source.load()
+            image = source.convert("RGBA")
+    except (UnidentifiedImageError, ValueError, OSError, Image.DecompressionBombError) as exc:
+        raise WorkflowError("CUTOUT_INVALID_RESPONSE", "图片接口没有返回有效的 PNG", 502) from exc
+
+    alpha = image.getchannel("A")
+    alpha_min, _ = alpha.getextrema()
+    if alpha_min >= 250:
+        raise WorkflowError(
+            "CUTOUT_NOT_TRANSPARENT",
+            "图片接口没有生成透明背景，请重新处理这张图片",
+            502,
+        )
+
+    histogram = alpha.histogram()
+    transparent_share = sum(histogram[:245]) / float(alpha.width * alpha.height)
+    output = io.BytesIO()
+    image.save(output, "PNG", optimize=True)
+    while output.tell() > 3_800_000 and min(image.size) > 512:
+        next_size = tuple(max(1, round(value * 0.85)) for value in image.size)
+        image = image.resize(next_size, Image.Resampling.LANCZOS)
         output = io.BytesIO()
-        result_image.save(output, "PNG", optimize=True)
+        image.save(output, "PNG", optimize=True)
     return output.getvalue(), {
-        "width": result_image.width,
-        "height": result_image.height,
+        "width": image.width,
+        "height": image.height,
         "transparent_share": round(transparent_share, 4),
-        "engine": "white-matte-v1",
+        "engine": "ai-subject-cutout-v1",
     }
+
+
+def remove_subject_background(data: bytes, declared_type: str | None, model: str,
+                              quality: str = "medium") -> tuple[bytes, dict, dict]:
+    """Identify the main subject in any scene and return a transparent PNG."""
+    source, (width, height) = _normalize_source(data, declared_type)
+    prompt = (
+        "准确识别输入图片中最主要、最完整的前景主体，并制作高质量透明背景抠图。"
+        "删除主体之外的全部背景、地面、墙面、环境、投影和背景人物；"
+        "保留主体原有轮廓、姿态、比例、颜色、纹理、文字、标识和内部细节，"
+        "细致保留头发、毛发、透明或半透明边缘以及镂空区域。"
+        "不要重绘、修饰、补造、移动、旋转或裁切主体，不要添加描边、阴影、底座、水印或文字。"
+        "输出画布中只能有原主体，背景必须完全透明，输出 PNG。"
+    )
+    generated, usage = generate_view(
+        [source], prompt, model, quality,
+        size=_output_size(width, height),
+        background="transparent",
+    )
+    png, metadata = _validate_cutout(generated)
+    return png, metadata, usage
