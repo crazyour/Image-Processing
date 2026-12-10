@@ -38,6 +38,16 @@ def transparent_product_image() -> bytes:
     return output.getvalue()
 
 
+def transparent_product_with_white_halo() -> bytes:
+    image = Image.new("RGBA", (160, 120), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(image)
+    draw.rectangle((36, 23, 124, 104), fill=(255, 255, 255, 128))
+    draw.rectangle((40, 27, 120, 100), fill=(38, 112, 82, 255))
+    output = io.BytesIO()
+    image.save(output, "PNG")
+    return output.getvalue()
+
+
 class BackgroundRemovalTests(unittest.TestCase):
     def setUp(self):
         self.tempdir = tempfile.TemporaryDirectory()
@@ -173,8 +183,24 @@ class SubjectCutoutProcessorTests(unittest.TestCase):
         self.assertEqual(usage["total_tokens"], 30)
         args, kwargs = generate_view_mock.call_args
         self.assertIn("最主要、最完整的前景主体", args[1])
+        self.assertIn("白边、灰边", args[1])
         self.assertEqual(kwargs["background"], "transparent")
         self.assertEqual(kwargs["size"], "1536x1024")
+
+    @patch("vercel_app.background_removal.generate_view")
+    def test_cleans_white_contamination_from_soft_subject_edge(self, generate_view_mock):
+        generate_view_mock.return_value = (
+            transparent_product_with_white_halo(),
+            {"input_tokens": 10, "output_tokens": 20, "total_tokens": 30},
+        )
+        png, _, _ = remove_subject_background(
+            product_image_with_background(), "image/png", "gpt-image-test", "medium",
+        )
+        with Image.open(io.BytesIO(png)) as image:
+            edge = image.convert("RGBA").getpixel((38, 60))
+        self.assertLess(max(edge[:3]), 230)
+        self.assertGreater(edge[1], edge[0])
+        self.assertEqual(edge[3], 128)
 
 
 if __name__ == "__main__":

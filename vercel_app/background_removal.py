@@ -3,7 +3,9 @@ from __future__ import annotations
 
 import io
 
+import numpy as np
 from PIL import Image, ImageOps, UnidentifiedImageError
+from scipy import ndimage
 
 from vercel_app.workflow import WorkflowError, generate_view
 
@@ -58,6 +60,36 @@ def _output_size(width: int, height: int) -> str:
     return "1024x1024"
 
 
+def _remove_white_halo(image: Image.Image) -> Image.Image:
+    """Conservatively replace white-contaminated edge RGB with nearby subject colour."""
+    rgba = np.asarray(image.convert("RGBA"), dtype=np.uint8).copy()
+    rgb = rgba[:, :, :3].astype(np.float32)
+    alpha = rgba[:, :, 3]
+    opaque = alpha >= 250
+    soft_edge = (alpha >= 8) & (alpha < 250)
+    if not opaque.any() or not soft_edge.any():
+        return image
+
+    distance, nearest_indices = ndimage.distance_transform_edt(
+        ~opaque, return_distances=True, return_indices=True,
+    )
+    nearest_rgb = rgb[nearest_indices[0], nearest_indices[1]]
+    edge_light = rgb.mean(axis=2)
+    subject_light = nearest_rgb.mean(axis=2)
+    light_excess = edge_light - subject_light
+    affected = soft_edge & (distance <= 4.0) & (edge_light >= 185) & (light_excess >= 18)
+    if not affected.any():
+        return image
+
+    strength = np.clip((light_excess - 12.0) / 72.0, 0.0, 1.0)
+    strength *= np.clip((250.0 - alpha) / 180.0, 0.2, 1.0)
+    blend = strength[:, :, None]
+    cleaned = rgb * (1.0 - blend) + nearest_rgb * blend
+    rgb[affected] = cleaned[affected]
+    rgba[:, :, :3] = np.clip(np.rint(rgb), 0, 255).astype(np.uint8)
+    return Image.fromarray(rgba)
+
+
 def _validate_cutout(data: bytes) -> tuple[bytes, dict]:
     try:
         with Image.open(io.BytesIO(data)) as source:
@@ -75,6 +107,8 @@ def _validate_cutout(data: bytes) -> tuple[bytes, dict]:
             502,
         )
 
+    image = _remove_white_halo(image)
+    alpha = image.getchannel("A")
     histogram = alpha.histogram()
     transparent_share = sum(histogram[:245]) / float(alpha.width * alpha.height)
     output = io.BytesIO()
@@ -101,6 +135,8 @@ def remove_subject_background(data: bytes, declared_type: str | None, model: str
         "删除主体之外的全部背景、地面、墙面、环境、投影和背景人物；"
         "保留主体原有轮廓、姿态、比例、颜色、纹理、文字、标识和内部细节，"
         "细致保留头发、毛发、透明或半透明边缘以及镂空区域。"
+        "必须彻底去除边缘残留的白边、灰边、原背景色污染和光晕；"
+        "放在纯黑色背景上检查时，主体轮廓周围不得出现发白或发灰的描边。"
         "不要重绘、修饰、补造、移动、旋转或裁切主体，不要添加描边、阴影、底座、水印或文字。"
         "输出画布中只能有原主体，背景必须完全透明，输出 PNG。"
     )
