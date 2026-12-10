@@ -89,6 +89,55 @@ a { -webkit-tap-highlight-color: transparent; }
 .tool-card.is-locked > b { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 9px; background: rgba(255,255,255,.58); font-size: 0; }
 .tool-card.is-locked > b::before { width: 14px; height: 14px; background: center / contain no-repeat url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' fill='none' viewBox='0 0 24 24' stroke='%23747c78' stroke-width='2'%3E%3Crect x='5' y='10' width='14' height='10' rx='2'/%3E%3Cpath d='M8 10V7a4 4 0 0 1 8 0v3'/%3E%3C/svg%3E"); content: ""; }
 
+.background-removal-section { margin-top: clamp(64px, 10vh, 106px); }
+.background-removal-heading { display: flex; align-items: end; justify-content: space-between; gap: 24px; margin-bottom: 21px; }
+.background-removal-heading h2 { margin: 0; font-size: clamp(28px, 3.4vw, 38px); letter-spacing: -.04em; }
+.background-removal-heading p { max-width: 590px; margin: 10px 0 0; color: var(--muted); font-size: 13px; line-height: 1.65; }
+.privacy-note { display: inline-flex; align-items: center; gap: 7px; padding: 8px 11px; border: 1px solid rgba(47, 107, 87, .13); border-radius: 999px; background: rgba(255,255,255,.68); color: #426c5c; font-size: 11px; font-weight: 700; white-space: nowrap; }
+.privacy-note svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.background-removal-card { display: grid; grid-template-columns: minmax(250px, .72fr) minmax(0, 1.55fr); gap: 12px; padding: 12px; border: 1px solid rgba(35, 58, 47, .1); border-radius: 26px; background: rgba(255,255,255,.67); box-shadow: 0 18px 46px rgba(33,57,46,.07); }
+.background-removal-input { display: flex; min-width: 0; flex-direction: column; padding: 10px; }
+.background-dropzone { display: grid; min-height: 235px; place-items: center; align-content: center; gap: 8px; padding: 24px; border: 1.5px dashed rgba(47,107,87,.27); border-radius: 19px; background: #eef3ef; text-align: center; cursor: pointer; transition: border-color .18s ease, background-color .18s ease; }
+.background-dropzone:hover, .background-dropzone.is-dragging { border-color: #2f6b57; background: #e5eee8; }
+.background-dropzone:focus-within { outline: 3px solid rgba(47,107,87,.2); outline-offset: 2px; }
+.background-dropzone input { position: absolute; width: 1px; height: 1px; overflow: hidden; opacity: 0; }
+.background-upload-icon { display: grid; width: 50px; height: 50px; margin-bottom: 5px; place-items: center; border-radius: 16px; background: #fff; color: #2f6b57; box-shadow: 0 8px 18px rgba(33,57,46,.08); }
+.background-upload-icon svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.background-dropzone strong { font-size: 15px; }
+.background-dropzone > span:last-child { color: var(--muted); font-size: 11px; }
+.background-file-meta { margin: 12px 1px 0; overflow: hidden; color: #4f665b; font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
+.background-process { min-height: 45px; margin-top: 12px; border: 0; border-radius: 13px; background: #2f6b57; color: #fff; font: 750 13px/1 inherit; cursor: pointer; box-shadow: 0 8px 18px rgba(47,107,87,.18); }
+.background-process:hover:not(:disabled) { background: #285d4b; }
+.background-process:focus-visible, .background-download:focus-visible, .background-history-details a:focus-visible { outline: 3px solid rgba(47,107,87,.24); outline-offset: 2px; }
+.background-process:disabled { background: #b8c2bd; box-shadow: none; cursor: not-allowed; }
+.background-status { min-height: 18px; margin: 10px 1px 0; color: var(--muted); font-size: 11px; line-height: 1.55; }
+.background-status[data-state="success"] { color: #21634d; }
+.background-status[data-state="error"] { color: #a2483e; }
+.background-status[data-state="working"] { color: #557465; }
+.background-preview-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; min-width: 0; }
+.background-preview { display: flex; min-width: 0; min-height: 390px; flex-direction: column; margin: 0; padding: 11px; border: 1px solid rgba(35,58,47,.09); border-radius: 18px; background: #fff; }
+.background-preview figcaption { padding: 2px 2px 10px; color: #53685e; font-size: 11px; font-weight: 750; }
+.background-preview-canvas { position: relative; display: grid; min-height: 0; flex: 1; place-items: center; overflow: hidden; border-radius: 12px; background: #f7f7f5; }
+.checkerboard { background-color: #f8faf8; background-image: linear-gradient(45deg, rgba(83,108,95,.11) 25%, transparent 25%), linear-gradient(-45deg, rgba(83,108,95,.11) 25%, transparent 25%), linear-gradient(45deg, transparent 75%, rgba(83,108,95,.11) 75%), linear-gradient(-45deg, transparent 75%, rgba(83,108,95,.11) 75%); background-position: 0 0, 0 9px, 9px -9px, -9px 0; background-size: 18px 18px; }
+.background-preview-canvas img { display: block; width: 100%; height: 100%; max-height: 350px; object-fit: contain; }
+.preview-empty { padding: 20px; color: #98a39d; font-size: 11px; text-align: center; }
+.background-download { align-self: flex-end; margin: 9px 3px 0; color: #2f6b57; font-size: 11px; font-weight: 800; text-decoration: none; }
+.background-download:hover { text-decoration: underline; }
+.background-history { margin-top: 18px; padding: 20px; border: 1px solid rgba(35,58,47,.09); border-radius: 21px; background: rgba(255,255,255,.52); }
+.background-history-head { display: flex; align-items: center; justify-content: space-between; gap: 18px; margin-bottom: 14px; }
+.background-history-head h3 { margin: 0; font-size: 16px; letter-spacing: -.015em; }
+.background-history-head span { color: var(--muted); font-size: 10px; }
+.background-history-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px; }
+.background-history-item { min-width: 0; overflow: hidden; border: 1px solid rgba(35,58,47,.09); border-radius: 14px; background: #fff; }
+.background-history-preview { aspect-ratio: 4 / 3; overflow: hidden; }
+.background-history-preview img { display: block; width: 100%; height: 100%; object-fit: contain; }
+.background-history-details { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 8px; padding: 10px; align-items: center; }
+.background-history-details strong { overflow: hidden; font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
+.background-history-details span { grid-column: 1 / -1; color: var(--muted); font-size: 9px; }
+.background-history-details a { grid-column: 2; grid-row: 1; color: #2f6b57; font-size: 10px; font-weight: 800; text-decoration: none; }
+.background-history-empty { grid-column: 1 / -1; margin: 10px 0; color: var(--muted); font-size: 11px; text-align: center; }
+.background-history-empty.is-error { color: #a2483e; }
+
 footer { display: flex; justify-content: space-between; margin-top: clamp(42px, 8vh, 74px); color: #89948e; font-size: 10px; letter-spacing: .04em; }
 
 @media (max-width: 820px) {
@@ -96,6 +145,9 @@ footer { display: flex; justify-content: space-between; margin-top: clamp(42px, 
   .feature-card { min-height: 210px; }
   .intro { margin-top: 70px; }
   .tool-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .background-removal-card { grid-template-columns: 1fr; }
+  .background-dropzone { min-height: 180px; }
+  .background-history-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
 
 @media (max-width: 520px) {
@@ -120,6 +172,15 @@ footer { display: flex; justify-content: space-between; margin-top: clamp(42px, 
   .section-heading > span { text-align: left; }
   .tool-grid { grid-template-columns: 1fr; gap: 8px; }
   .tool-card { min-height: 90px; }
+  .background-removal-section { margin-top: 56px; }
+  .background-removal-heading { display: grid; gap: 12px; }
+  .privacy-note { width: fit-content; }
+  .background-removal-card { padding: 8px; border-radius: 20px; }
+  .background-removal-input { padding: 6px; }
+  .background-preview-grid { grid-template-columns: 1fr; }
+  .background-preview { min-height: 300px; }
+  .background-history { padding: 14px; }
+  .background-history-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   footer { display: grid; gap: 5px; margin-top: 38px; }
 }
 

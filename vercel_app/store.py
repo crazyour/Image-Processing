@@ -145,6 +145,26 @@ def _ensure_postgres_schema(connection) -> None:
         )
         connection.execute(
             """
+            CREATE TABLE IF NOT EXISTS background_removals (
+                id TEXT PRIMARY KEY,
+                original_name TEXT NOT NULL,
+                png_data BYTEA NOT NULL,
+                size_bytes BIGINT NOT NULL DEFAULT 0,
+                width INTEGER NOT NULL,
+                height INTEGER NOT NULL,
+                uploader_id TEXT NOT NULL,
+                uploader_name TEXT,
+                uploader_username TEXT,
+                created_at DOUBLE PRECISION NOT NULL
+            )
+            """
+        )
+        connection.execute(
+            """CREATE INDEX IF NOT EXISTS background_removals_owner_created_idx
+               ON background_removals (uploader_id, created_at DESC)"""
+        )
+        connection.execute(
+            """
             CREATE TABLE IF NOT EXISTS image3d_view_folders (
                 id TEXT PRIMARY KEY,
                 name TEXT NOT NULL,
@@ -238,6 +258,26 @@ def _ensure_sqlite_schema(connection: sqlite3.Connection, database_path: Path) -
                 created_at REAL NOT NULL
             )
             """
+        )
+        connection.execute(
+            """
+            CREATE TABLE IF NOT EXISTS background_removals (
+                id TEXT PRIMARY KEY,
+                original_name TEXT NOT NULL,
+                png_data BLOB NOT NULL,
+                size_bytes INTEGER NOT NULL DEFAULT 0,
+                width INTEGER NOT NULL,
+                height INTEGER NOT NULL,
+                uploader_id TEXT NOT NULL,
+                uploader_name TEXT,
+                uploader_username TEXT,
+                created_at REAL NOT NULL
+            )
+            """
+        )
+        connection.execute(
+            """CREATE INDEX IF NOT EXISTS background_removals_owner_created_idx
+               ON background_removals (uploader_id, created_at DESC)"""
         )
         connection.execute(
             """
@@ -592,6 +632,58 @@ def delete_deliverable(deliverable_id: str) -> bool:
             connection.execute("DELETE FROM deliverables WHERE id = ?", (deliverable_id,))
             connection.commit()
     return True
+
+
+def save_background_removal(record: dict[str, Any]) -> dict[str, Any]:
+    """Save a generated transparent PNG and its account ownership in the database."""
+    values = (
+        record["id"], record["original_name"], record["png_data"],
+        int(record.get("size_bytes") or 0), int(record["width"]), int(record["height"]),
+        record.get("uploader_id"), record.get("uploader_name"),
+        record.get("uploader_username"), float(record.get("created_at") or 0),
+    )
+    with (_connect_postgres() if database_url() else _connect_sqlite()) as connection:
+        placeholders = ", ".join(["%s"] * len(values)) if database_url() else ", ".join(["?"] * len(values))
+        connection.execute(
+            f"""INSERT INTO background_removals
+                (id, original_name, png_data, size_bytes, width, height,
+                 uploader_id, uploader_name, uploader_username, created_at)
+                VALUES ({placeholders})""",
+            values,
+        )
+        connection.commit()
+    return record
+
+
+def list_background_removals(uploader_id: str, limit: int = 30) -> list[dict[str, Any]]:
+    """Return the signed-in user's newest transparent PNG records."""
+    bounded_limit = max(1, min(int(limit), 100))
+    with (_connect_postgres() if database_url() else _connect_sqlite()) as connection:
+        placeholder = "%s" if database_url() else "?"
+        rows = connection.execute(
+            f"""SELECT id, original_name, size_bytes, width, height,
+                       uploader_id, uploader_name, uploader_username, created_at
+                  FROM background_removals
+                 WHERE uploader_id = {placeholder}
+                 ORDER BY created_at DESC
+                 LIMIT {placeholder}""",
+            (uploader_id, bounded_limit),
+        ).fetchall()
+    return [dict(row) for row in rows]
+
+
+def get_background_removal(removal_id: str, uploader_id: str) -> dict[str, Any] | None:
+    """Load one PNG only when it belongs to the signed-in account."""
+    with (_connect_postgres() if database_url() else _connect_sqlite()) as connection:
+        placeholder = "%s" if database_url() else "?"
+        row = connection.execute(
+            f"""SELECT id, original_name, png_data, size_bytes, width, height,
+                       uploader_id, uploader_name, uploader_username, created_at
+                  FROM background_removals
+                 WHERE id = {placeholder} AND uploader_id = {placeholder}""",
+            (removal_id, uploader_id),
+        ).fetchone()
+    return dict(row) if row else None
 
 
 def rotate_local_session_token(session_id: str, token: str) -> dict[str, Any]:

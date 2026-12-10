@@ -45,6 +45,8 @@ from vercel_app.store import (
     get_view_folder,
     load_color_draft,
     list_deliverables as list_deliverable_records,
+    get_background_removal,
+    list_background_removals,
     list_local_sessions,
     list_view_folders,
     load_local_preferences,
@@ -53,6 +55,7 @@ from vercel_app.store import (
     local_library_available,
     rotate_local_session_token,
     save_deliverable,
+    save_background_removal,
     save_local_preferences,
     save_session,
     save_color_draft,
@@ -61,6 +64,11 @@ from vercel_app.store import (
     storage_status,
     update_local_session_library,
     update_color_draft,
+)
+from vercel_app.background_removal import (
+    BackgroundRemovalError,
+    MAX_UPLOAD_BYTES as MAX_BACKGROUND_REMOVAL_UPLOAD_BYTES,
+    remove_white_background,
 )
 from vercel_app.auth import (
     FEATURES,
@@ -601,6 +609,11 @@ def auth_error(_, exc: AuthError):
 
 @app.exception_handler(PhotographyError)
 def photography_error(_, exc: PhotographyError):
+    return JSONResponse({"code": exc.code, "message": exc.message}, status_code=exc.status)
+
+
+@app.exception_handler(BackgroundRemovalError)
+def background_removal_error(_, exc: BackgroundRemovalError):
     return JSONResponse({"code": exc.code, "message": exc.message}, status_code=exc.status)
 
 
@@ -4541,6 +4554,72 @@ def photography_center_page():
     return FileResponse(
         PHOTOGRAPHY_FRONTEND / "index.html",
         headers={"Cache-Control": "no-store"},
+    )
+
+
+def _background_removal_item(record: dict) -> dict:
+    return {
+        "id": record["id"],
+        "original_name": record["original_name"],
+        "size": int(record.get("size_bytes") or 0),
+        "width": int(record["width"]),
+        "height": int(record["height"]),
+        "created_at": float(record["created_at"]),
+        "file_url": f"/api/background-removal/items/{record['id']}/file",
+    }
+
+
+@app.post("/api/background-removal", status_code=201)
+async def create_background_removal(request: Request, file: UploadFile = File(...)):
+    """Remove a white background and persist the account-private PNG in the database."""
+    data = await file.read(MAX_BACKGROUND_REMOVAL_UPLOAD_BYTES + 1)
+    await file.close()
+    png_data, metadata = remove_white_background(data, file.content_type)
+
+    original_name = Path(file.filename or "image").name.strip() or "image"
+    removal_id = uuid.uuid4().hex
+    uploader = request.state.user
+    record = save_background_removal({
+        "id": removal_id,
+        "original_name": original_name,
+        "png_data": png_data,
+        "size_bytes": len(png_data),
+        "width": metadata["width"],
+        "height": metadata["height"],
+        "uploader_id": uploader["id"],
+        "uploader_name": uploader["name"],
+        "uploader_username": uploader["username"],
+        "created_at": time.time(),
+    })
+    return _background_removal_item(record)
+
+
+@app.get("/api/background-removal/items")
+def background_removal_items(request: Request):
+    """List only the transparent PNGs owned by the signed-in account."""
+    records = list_background_removals(request.state.user["id"], limit=30)
+    return {"items": [_background_removal_item(record) for record in records]}
+
+
+@app.get("/api/background-removal/items/{removal_id}/file")
+def background_removal_file(request: Request, removal_id: str):
+    """Serve a database-backed PNG after an owner check."""
+    if not re.fullmatch(r"[a-f0-9]{32}", removal_id):
+        raise HTTPException(status_code=404, detail="透明 PNG 不存在")
+    record = get_background_removal(removal_id, request.state.user["id"])
+    if not record:
+        # Do not reveal whether the id belongs to another account.
+        raise HTTPException(status_code=404, detail="透明 PNG 不存在")
+    stem = re.sub(r"[^\w\-.]+", "-", Path(record["original_name"]).stem, flags=re.UNICODE).strip("-._")
+    filename = f"{stem[:80] or 'image'}-transparent.png"
+    return Response(
+        content=bytes(record["png_data"]),
+        media_type="image/png",
+        headers={
+            "Cache-Control": "private, no-store",
+            "Content-Disposition": f"inline; filename*=UTF-8''{quote(filename)}",
+            "X-Content-Type-Options": "nosniff",
+        },
     )
 
 
