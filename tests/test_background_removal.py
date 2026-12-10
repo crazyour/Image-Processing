@@ -66,6 +66,8 @@ class BackgroundRemovalTests(unittest.TestCase):
         page = self.admin.get("/")
         self.assertEqual(page.status_code, 200)
         self.assertIn("白底转透明 PNG", page.text)
+        self.assertIn('class="tool-card tone-transparent" href="#background-removal"', page.text)
+        self.assertIn('id="background-removal"', page.text)
         self.assertIn('id="background-file"', page.text)
         self.assertIn("仅自己可见", page.text)
 

@@ -9,7 +9,7 @@
 }
 
 * { box-sizing: border-box; }
-html { min-width: 320px; background: var(--paper); }
+html { min-width: 320px; scroll-behavior: smooth; background: var(--paper); }
 body { min-height: 100vh; margin: 0; color: var(--ink); background: radial-gradient(circle at 50% -20%, #fff 0, transparent 48%), var(--paper); }
 a { color: inherit; }
 a { -webkit-tap-highlight-color: transparent; }
@@ -83,13 +83,15 @@ a { -webkit-tap-highlight-color: transparent; }
 .tone-color .tool-symbol { color: #76516e; background: #efe4ed; }
 .tone-visual .tool-symbol { color: #496a3f; background: #e5eddd; }
 .tone-svg .tool-symbol, .tone-dxf .tool-symbol { color: #456366; background: #e0eceb; }
+.tone-transparent .tool-symbol { color: #2e6d61; background-color: #e2efeb; background-image: linear-gradient(45deg, rgba(46,109,97,.12) 25%, transparent 25%), linear-gradient(-45deg, rgba(46,109,97,.12) 25%, transparent 25%), linear-gradient(45deg, transparent 75%, rgba(46,109,97,.12) 75%), linear-gradient(-45deg, transparent 75%, rgba(46,109,97,.12) 75%); background-position: 0 0, 0 5px, 5px -5px, -5px 0; background-size: 10px 10px; }
+.tone-transparent > b { color: #4c7468; }
 .tool-card.is-locked { border-color: #dfe3e1; background: rgba(229,232,230,.82); box-shadow: none; color: #7d8581; cursor: not-allowed; filter: grayscale(1); }
 .tool-card.is-locked:hover { transform: none; border-color: #dfe3e1; box-shadow: none; }
 .tool-card.is-locked .tool-symbol { color: #858c88; background: #d9dddb; }
 .tool-card.is-locked > b { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 9px; background: rgba(255,255,255,.58); font-size: 0; }
 .tool-card.is-locked > b::before { width: 14px; height: 14px; background: center / contain no-repeat url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' fill='none' viewBox='0 0 24 24' stroke='%23747c78' stroke-width='2'%3E%3Crect x='5' y='10' width='14' height='10' rx='2'/%3E%3Cpath d='M8 10V7a4 4 0 0 1 8 0v3'/%3E%3C/svg%3E"); content: ""; }
 
-.background-removal-section { margin-top: clamp(64px, 10vh, 106px); }
+.background-removal-section { margin-top: clamp(64px, 10vh, 106px); scroll-margin-top: 24px; }
 .background-removal-heading { display: flex; align-items: end; justify-content: space-between; gap: 24px; margin-bottom: 21px; }
 .background-removal-heading h2 { margin: 0; font-size: clamp(28px, 3.4vw, 38px); letter-spacing: -.04em; }
 .background-removal-heading p { max-width: 590px; margin: 10px 0 0; color: var(--muted); font-size: 13px; line-height: 1.65; }
